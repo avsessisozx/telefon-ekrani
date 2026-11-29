@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.1.0",
     [string]$ScrcpyDir = "E:\deepseek\denememe\tools\scrcpy-win64-v5.0.1"
 )
 

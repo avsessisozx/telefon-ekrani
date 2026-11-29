@@ -7,16 +7,18 @@ Telefonun görüntüsünü [scrcpy](https://github.com/Genymobile/scrcpy) ile ak
 
 ## Ne yapıyor
 
-- Telefonu USB'den bulur ve ekranı ayrı bir pencerede açar.
-- Tek tıkla açar/kapatır; kablo takılınca **otomatik** başlatır.
+- Telefonu USB'den ya da **kablosuz** (Wi-Fi ADB, port 5555) bulur ve ekranı ayrı bir pencerede açar.
+- Tek tıkla açar/kapatır; telefon bağlanınca **otomatik** başlatır.
+- **Kablosuz:** son kullanılan IP'yi hatırlar; açılışta ve bağlantı koparsa o IP'ye kendisi bağlanır. Telefon her açılışta 5555'te dinliyorsa (ör. [Redmi Sunucu](https://github.com/avsessisozx/redmi-sunucu) modülü) kablo hiç gerekmez.
 - **Tek adb kuralı:** yalnızca paketin içindeki `tools\adb.exe` kullanılır. Açılışta çalışan bütün adb sunucuları kapatılır, sunucu bu sürümle yeniden başlatılır. Böylece bilgisayardaki farklı adb sürümlerinin birbirini devre dışı bırakması engellenir.
 - **Anahtar kontrolü:** bilgisayarın ADB anahtarının parmak izini gösterir. Telefon bu anahtarı tanımıyorsa net bir **"Anahtar uyuşmuyor"** uyarısı verir ve ne yapılacağını söyler.
 
 ## İndirme ve çalıştırma
 
-1. [Releases](../../releases) sayfasından `TelefonEkrani-v1.0.0-win64.zip` indir, bir klasöre çıkart.
-2. Telefonu USB ile bağla (telefon açık, USB hata ayıklama açık olmalı).
+1. [Releases](../../releases) sayfasından `TelefonEkrani-vX.Y.Z-win64.zip` indir, bir klasöre çıkart.
+2. Telefonu USB ile bağla (telefon açık, USB hata ayıklama açık olmalı) ya da kablosuz için 4. adıma geç.
 3. `TelefonEkrani.exe` dosyasına çift tıkla.
+4. Kablosuz: **Kablosuz bağlan**'a tıkla, telefonun IP'sini yaz (ilk seferde bir kez). Sonraki açılışlarda kendiliğinden bağlanır.
 
 Cihaz hazırsa ekran kendiliğinden açılır. Kurulum gerekmez: adb ve scrcpy paketin içinde.
 
@@ -29,7 +31,7 @@ Cihaz hazırsa ekran kendiliğinden açılır. Kurulum gerekmez: adb ve scrcpy p
 | `tools\AdbWinApi.dll`, `tools\AdbWinUsbApi.dll` | adb'nin USB sürücü katmanı |
 | `tools\scrcpy.exe` + `tools\*.dll` | Görüntü aktarımı ve kod çözme |
 | `tools\scrcpy-server` | Telefona itilen scrcpy sunucusu |
-| `data\` | Çalışma anında oluşur (adb geçici dosyaları) |
+| `data\` | Çalışma anında oluşur (adb geçici dosyaları, hatırlanan kablosuz IP: `kablosuz-ip.txt`) |
 | `OKUBENI.txt` | Kısa kullanım notu |
 | `src\Program.cs` | Kaynak kodun tamamı |
 | `build.ps1` | Derleme + ikon + paketleme betiği |
@@ -40,9 +42,9 @@ Cihaz hazırsa ekran kendiliğinden açılır. Kurulum gerekmez: adb ve scrcpy p
 ## Arayüz
 
 - **Kalite** — Hızlı (800) / Dengeli (1024) / Yüksek (1600). Düşük değer daha akıcıdır.
-- **Kablo takılınca otomatik aç** — varsayılan açık.
+- **Bağlanınca otomatik aç** — varsayılan açık (USB ya da kablosuz).
 - **Yenile** — cihaz listesini hemen tazeler.
-- **Kablosuz bağlan** — `adb tcpip 5555` yapar, telefonun IP'sini bulur, bağlanır. Sonrasında kabloyu çıkarabilirsin.
+- **Kablosuz bağlan** — kablo takılıysa telefonun IP'sini bulur; telefon zaten 5555'te dinlemiyorsa `adb tcpip 5555` yapar, sonra bağlanır. Kablo yoksa IP sorar ve doğrudan bağlanır. Başarılı IP hatırlanır.
 - **Tanılama** — adb yolu/sürümü, anahtar parmak izi, kapatılan adb süreçleri, cihaz listesi.
 
 Kapatmak için büyük düğme **Durdur** olur; tıklayınca görüntü penceresi kapanır.

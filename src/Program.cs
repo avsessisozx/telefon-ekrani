@@ -153,6 +153,52 @@ namespace TelefonEkrani
                    s == "host" || s == "no";
         }
 
+        // ---- kablosuz: son kullanilan IP'yi hatirla
+        public static string IpFile
+        {
+            get { return Path.Combine(EnvDir, "kablosuz-ip.txt"); }
+        }
+
+        public static string LoadIp()
+        {
+            try
+            {
+                if (!File.Exists(IpFile)) return "";
+                string s = File.ReadAllText(IpFile).Trim();
+                return IsIp(s) ? s : "";
+            }
+            catch { return ""; }
+        }
+
+        public static void SaveIp(string ip)
+        {
+            try
+            {
+                if (!Directory.Exists(EnvDir)) Directory.CreateDirectory(EnvDir);
+                File.WriteAllText(IpFile, ip);
+            }
+            catch { }
+        }
+
+        public static bool IsIp(string s)
+        {
+            return Regex.IsMatch(s ?? "", @"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$");
+        }
+
+        public static bool IsWireless(string serial)
+        {
+            return serial.IndexOf(':') > 0 && !serial.StartsWith("emulator-");
+        }
+
+        // Telefon 5555'te dinliyorsa (Redmi Sunucu modulu ya da daha once tcpip) kablosuz baglanir.
+        public static bool Connect(string ip, out string output)
+        {
+            Run(AdbPath, "disconnect " + ip + ":5555", 4000);   // eski "offline" kaydini temizle
+            output = Run(AdbPath, "connect " + ip + ":5555", 7000).Trim();
+            string o = output.ToLowerInvariant();
+            return o.Contains("connected to") && !o.Contains("cannot") && !o.Contains("failed");
+        }
+
         public static DeviceInfo Pick(List<DeviceInfo> list)
         {
             DeviceInfo first = null;
@@ -347,6 +393,9 @@ namespace TelefonEkrani
         private string lastAuto = "";
         private bool busy;
         private bool unauthorizedLogged;
+        private string savedIp = "";
+        private volatile bool connecting;
+        private DateTime lastConnectTry = DateTime.MinValue;
 
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
@@ -359,7 +408,7 @@ namespace TelefonEkrani
 
         private void BuildUi()
         {
-            this.Text = "Telefon Ekranı  v1.0.0";
+            this.Text = "Telefon Ekranı  v1.1.0";
             this.ClientSize = new Size(424, 420);
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
@@ -427,7 +476,7 @@ namespace TelefonEkrani
             this.Controls.Add(cmbQuality);
 
             chkAuto = new CheckBox();
-            chkAuto.Text = "Kablo takılınca otomatik aç";
+            chkAuto.Text = "Bağlanınca otomatik aç";
             chkAuto.Location = new Point(210, 199);
             chkAuto.Size = new Size(198, 24);
             chkAuto.ForeColor = TXT;
@@ -485,18 +534,29 @@ namespace TelefonEkrani
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            Log("Telefon Ekranı v1.0.0");
+            Log("Telefon Ekranı v1.1.0");
             Log("adb    : " + Tool.AdbPath);
             Log("scrcpy : " + Tool.ScrcpyPath);
             if (!Tool.AdbBundled)
                 Log("UYARI: tools\\adb.exe yok, PATH'teki adb kullanılıyor (sürüm çakışması olabilir).");
 
+            savedIp = Tool.LoadIp();
             Thread t = new Thread(new ThreadStart(delegate
             {
                 AdbGuard.EnsureSingle(Tool.AdbPath);
+                string connOut = "";
+                bool connOk = false;
+                if (savedIp.Length > 0)
+                {
+                    lastConnectTry = DateTime.Now;
+                    connOk = Tool.Connect(savedIp, out connOut);
+                }
                 this.BeginInvoke((MethodInvoker)delegate
                 {
                     for (int i = 0; i < AdbGuard.Notes.Count; i++) Log(AdbGuard.Notes[i]);
+                    if (savedIp.Length > 0)
+                        Log(connOk ? "Kablosuz bağlandı: " + savedIp + ":5555"
+                                   : "Kablosuz bağlanılamadı (" + savedIp + "): " + connOut);
                     RefreshState();
                     tmr.Start();
                 });
@@ -528,10 +588,15 @@ namespace TelefonEkrani
                 List<DeviceInfo> list = Tool.Devices();
                 DeviceInfo d = Tool.Pick(list);
 
+                if ((d == null || d.State != "device") && savedIp.Length > 0)
+                    TryReconnectInBackground();
+
                 if (d == null)
                 {
                     SetStatus("●  Telefon bağlı değil", MUTED,
-                        "USB kablosunu tak ve telefonun açık olduğundan emin ol.");
+                        savedIp.Length > 0
+                            ? "Kablosuz aranıyor: " + savedIp + ":5555  (ya da USB kablosunu tak)"
+                            : "USB kablosunu tak ya da \"Kablosuz bağlan\" ile IP gir.");
                     lastAuto = "";
                     unauthorizedLogged = false;
                     UpdateButton();
@@ -562,7 +627,8 @@ namespace TelefonEkrani
                 if (d.State == "device")
                 {
                     string name = string.IsNullOrEmpty(d.Model) ? d.Serial : d.Model;
-                    SetStatus("●  Bağlı — " + name, OK, d.Serial + "   •   hazır");
+                    SetStatus("●  Bağlı — " + name, OK,
+                        d.Serial + "   •   " + (Tool.IsWireless(d.Serial) ? "kablosuz" : "USB") + "   •   hazır");
                     if (chkAuto.Checked && d.Serial != lastAuto && !IsScrcpyRunning())
                     {
                         lastAuto = d.Serial;
@@ -583,6 +649,37 @@ namespace TelefonEkrani
             {
                 busy = false;
             }
+        }
+
+        // Kayitli IP'ye arka planda yeniden baglan (en sik 8 sn'de bir; arayuz donmasin)
+        private void TryReconnectInBackground()
+        {
+            if (connecting) return;
+            if ((DateTime.Now - lastConnectTry).TotalSeconds < 8) return;
+            connecting = true;
+            lastConnectTry = DateTime.Now;
+            string ip = savedIp;
+            Thread t = new Thread(new ThreadStart(delegate
+            {
+                string o;
+                bool ok = false;
+                try { ok = Tool.Connect(ip, out o); } catch { }
+                connecting = false;
+                if (ok)
+                {
+                    try
+                    {
+                        this.BeginInvoke((MethodInvoker)delegate
+                        {
+                            Log("Kablosuz bağlandı: " + ip + ":5555");
+                            RefreshState();
+                        });
+                    }
+                    catch { }
+                }
+            }));
+            t.IsBackground = true;
+            t.Start();
         }
 
         private bool IsScrcpyRunning()
@@ -707,13 +804,31 @@ namespace TelefonEkrani
         private void OnWireless(object sender, LinkLabelLinkClickedEventArgs e)
         {
             DeviceInfo d = Tool.Pick(Tool.Devices());
-            if (d == null)
+            string o;
+
+            // Kablo yok (ya da sadece kablosuz bagli): IP sor ve dogrudan baglan
+            if (d == null || d.State != "device" || Tool.IsWireless(d.Serial))
             {
-                Log("Kablosuz için önce USB ile bağla.");
+                string ip = AskIp(savedIp);
+                if (ip == null) return;
+                Log("Kablosuz bağlanılıyor: " + ip + ":5555 ...");
+                if (Tool.Connect(ip, out o))
+                {
+                    savedIp = ip;
+                    Tool.SaveIp(ip);
+                    Log("Bağlandı. Bu adres hatırlanacak.");
+                    RefreshState();
+                }
+                else
+                {
+                    Log("Bağlanılamadı: " + o);
+                    Log("Telefon 5555'te dinlemiyor olabilir. Bir kez USB ile bağlayıp tekrar dene.");
+                }
                 return;
             }
+
+            // USB ile bagli: IP'yi bul; telefon zaten 5555'te dinlemiyorsa tcpip ac
             Log("Kablosuz mod hazırlanıyor...");
-            Tool.Run(Tool.AdbPath, "-s " + d.Serial + " tcpip 5555", 10000);
             string route = Tool.Run(Tool.AdbPath, "-s " + d.Serial + " shell ip route", 8000);
             Match m = Regex.Match(route, @"src (\d+\.\d+\.\d+\.\d+)");
             if (!m.Success)
@@ -721,9 +836,70 @@ namespace TelefonEkrani
                 Log("IP bulunamadı. Telefonun Wi-Fi'ye bağlı olduğundan emin ol.");
                 return;
             }
-            string ip = m.Groups[1].Value;
-            Log(Tool.Run(Tool.AdbPath, "connect " + ip + ":5555", 10000).Trim());
-            Log("Artık kabloyu çıkarabilirsin.");
+            string usbIp = m.Groups[1].Value;
+            string port = Tool.Run(Tool.AdbPath, "-s " + d.Serial + " shell getprop service.adb.tcp.port", 6000).Trim();
+            if (port == "5555")
+            {
+                Log("Telefon zaten kablosuz dinliyor (5555).");
+            }
+            else
+            {
+                Tool.Run(Tool.AdbPath, "-s " + d.Serial + " tcpip 5555", 10000);
+                Thread.Sleep(1500);
+            }
+            if (Tool.Connect(usbIp, out o))
+            {
+                savedIp = usbIp;
+                Tool.SaveIp(usbIp);
+                Log("Kablosuz bağlandı: " + usbIp + ":5555. Artık kabloyu çıkarabilirsin.");
+            }
+            else
+            {
+                Log("Bağlanılamadı: " + o);
+            }
+        }
+
+        // Basit IP sorma penceresi
+        private string AskIp(string def)
+        {
+            using (Form f = new Form())
+            {
+                f.Text = "Kablosuz bağlan";
+                f.ClientSize = new Size(320, 120);
+                f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                f.StartPosition = FormStartPosition.CenterParent;
+                f.MaximizeBox = false; f.MinimizeBox = false;
+                f.BackColor = BG; f.ForeColor = TXT; f.Font = this.Font;
+
+                Label l = new Label();
+                l.Text = "Telefonun IP adresi (port 5555):";
+                l.Location = new Point(12, 12); l.Size = new Size(296, 20);
+                f.Controls.Add(l);
+
+                TextBox tb = new TextBox();
+                tb.Text = def;
+                tb.Location = new Point(12, 36); tb.Size = new Size(296, 24);
+                tb.BackColor = CARD; tb.ForeColor = TXT;
+                f.Controls.Add(tb);
+
+                Button ok = new Button();
+                ok.Text = "Bağlan";
+                ok.DialogResult = DialogResult.OK;
+                ok.Location = new Point(208, 76); ok.Size = new Size(100, 30);
+                ok.FlatStyle = FlatStyle.Flat; ok.BackColor = ACCENT; ok.ForeColor = Color.White;
+                f.Controls.Add(ok);
+                f.AcceptButton = ok;
+
+                while (true)
+                {
+                    if (f.ShowDialog(this) != DialogResult.OK) return null;
+                    string ip = tb.Text.Trim();
+                    int c = ip.IndexOf(':');
+                    if (c > 0) ip = ip.Substring(0, c);
+                    if (Tool.IsIp(ip)) return ip;
+                    MessageBox.Show(this, "Geçerli bir IP yaz (ör. 192.168.1.11).", "Kablosuz bağlan");
+                }
+            }
         }
 
         private void OnDiagnostics(object sender, LinkLabelLinkClickedEventArgs e)
@@ -792,6 +968,16 @@ namespace TelefonEkrani
                 sb.AppendLine("clashFixed=" + AdbGuard.VersionClashFixed);
                 sb.AppendLine("--- notes ---");
                 for (int i = 0; i < AdbGuard.Notes.Count; i++) sb.AppendLine(AdbGuard.Notes[i]);
+
+                string ip = Tool.LoadIp();
+                sb.AppendLine("savedIp=" + (ip.Length > 0 ? ip : "(yok)"));
+                if (ip.Length > 0)
+                {
+                    Step(path, "connect");
+                    string co;
+                    bool cok = Tool.Connect(ip, out co);
+                    sb.AppendLine("connect=" + cok + " | " + co.Replace("\r", " ").Replace("\n", " "));
+                }
 
                 Step(path, "devices");
                 sb.AppendLine("--- raw ---");
