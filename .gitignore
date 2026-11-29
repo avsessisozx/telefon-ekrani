@@ -1,0 +1,7 @@
+build/
+dist/
+release/
+data/
+selftest.txt
+*.user
+*.suo
