@@ -92,8 +92,15 @@ Pil bittiğinde ya da tuşlar takılı kalınca telefon recovery'de açılabilir
 
 ### "Telefon yanıt vermiyor"
 
-USB'de görünüyor ama adb "offline" kalıyor: telefon donmuştur. Güç tuşuna 15 sn basılı tut;
-telefon zorla yeniden başlar ve program kendiliğinden bağlanır.
+USB'de görünüyor ama adb "offline" kalıyor. Android yine de açık olabilir. En sık nedeni,
+iki adb kullanan programın (ör. iki Telefon Ekranı) aynı anda açık olmasıdır; v1.2.1'den
+beri ikinci kopya hiç açılmaz. Kabloyu çıkarıp tak; düzelmezse güç tuşuna 15 sn basılı tut.
+
+### Telefonun IP'si değişti
+
+Modem telefona yeni IP verirse kablosuz bağlantı eski adreste kalır. Telefon USB'ye bir kez
+takılınca program yeni IP'yi okur ve kaydeder. Kalıcı çözüm: modemde telefona sabit IP ver
+(DHCP rezervasyonu).
 
 ### adb çakışması
 

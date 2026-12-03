@@ -624,8 +624,8 @@ fi
             {
                 sb.AppendLine("Bu durumda bilgi okunamıyor.");
                 if (d.State == "offline")
-                    sb.AppendLine("Telefon USB'de görünüyor ama cevap vermiyor. Bir dakikadan uzun sürerse donmuştur:\r\n" +
-                                  "güç tuşuna 15 sn basılı tut, telefon zorla yeniden başlar.");
+                    sb.AppendLine("Telefon USB'de görünüyor ama adb cevap vermiyor. Android yine de açık olabilir\r\n" +
+                                  "(sunucu çalışıyor olabilir). Kabloyu çıkarıp tak; düzelmezse güç tuşuna 15 sn bas.");
                 return sb.ToString();
             }
             string script = Common + (d.State == "recovery" ? RecoveryPart : AndroidPart);
@@ -689,6 +689,7 @@ fi
         private DateTime missingSince = DateTime.MinValue;
         private DateTime offlineSince = DateTime.MinValue;
         private bool offlineLogged;
+        private string ipCheckedFor = "";
         private string lastState = "";
         private DeviceInfo current;
         private RecoveryViewer viewer;
@@ -847,7 +848,7 @@ fi
             tmr.Tick += new EventHandler(delegate { RefreshState(); });
         }
 
-        public const string Version = "1.2.0";
+        public const string Version = "1.2.1";
 
         private Button SmallButton(string text, int x, int y, int w)
         {
@@ -1088,6 +1089,19 @@ fi
                     string name = string.IsNullOrEmpty(d.Model) ? d.Serial : d.Model;
                     SetStatus("●  Bağlı — " + name, OK,
                         d.Serial + "   •   " + (Tool.IsWireless(d.Serial) ? "kablosuz" : "USB") + "   •   hazır");
+                    if (!Tool.IsWireless(d.Serial) && savedIp.Length > 0 && ipCheckedFor != d.Serial)
+                    {
+                        // Modem telefona yeni IP verdiyse kayitli kablosuz adresi tazele
+                        ipCheckedFor = d.Serial;
+                        string a = Tool.Run(Tool.AdbPath, "-s " + d.Serial + " shell ip -4 addr show wlan0", 6000);
+                        Match mi = Regex.Match(a, @"inet (\d+\.\d+\.\d+\.\d+)/");
+                        if (mi.Success && mi.Groups[1].Value != savedIp)
+                        {
+                            Log("Telefonun Wi-Fi IP'si değişmiş: " + savedIp + " -> " + mi.Groups[1].Value + " (kaydedildi).");
+                            savedIp = mi.Groups[1].Value;
+                            Tool.SaveIp(savedIp);
+                        }
+                    }
                     if (chkAuto.Checked && d.Serial != lastAuto && !IsScrcpyRunning())
                     {
                         lastAuto = d.Serial;
@@ -1120,12 +1134,12 @@ fi
                     {
                         SetCardAlert(true);
                         SetStatus("●  Telefon yanıt vermiyor", ERR,
-                            "USB'de görünüyor ama bağlantıya cevap vermiyor; donmuş olabilir.\r\n" +
-                            "Güç tuşuna 15 sn basılı tut (zorla yeniden başlatır).");
+                            "USB'de görünüyor ama adb cevap vermiyor. Kabloyu çıkarıp tak;\r\n" +
+                            "düzelmezse güç tuşuna 15 sn basılı tut (zorla yeniden başlatır).");
                         if (!offlineLogged)
                         {
                             offlineLogged = true;
-                            Log("Telefon 90 sn'dir 'offline': donmus olabilir. Guc tusuna 15 sn bas.");
+                            Log("Telefon 90 sn'dir 'offline'. Kabloyu cikar-tak; olmazsa guc tusuna 15 sn bas.");
                             System.Media.SystemSounds.Exclamation.Play();
                         }
                     }
@@ -1426,9 +1440,38 @@ fi
             base.OnFormClosing(e);
         }
 
+        private static string OtherInstance()
+        {
+            try
+            {
+                Process me = Process.GetCurrentProcess();
+                foreach (Process p in Process.GetProcessesByName(me.ProcessName))
+                {
+                    if (p.Id == me.Id) continue;
+                    string path = "";
+                    try { path = p.MainModule.FileName; } catch { }
+                    return path.Length > 0 ? path : ("süreç " + p.Id);
+                }
+            }
+            catch { }
+            return null;
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
+            // Iki kopya ayni anda calisirsa ikisi de acilista adb sunucusunu kapatir;
+            // USB baglantisi "offline"da takili kalir. Ikinci kopya hic baslamaz.
+            string other = OtherInstance();
+            if (other != null)
+            {
+                if (args.Length == 0)
+                    MessageBox.Show("Telefon Ekranı zaten açık:\r\n" + other + "\r\n\r\n" +
+                        "İki kopya aynı anda çalışırsa adb bağlantısı bozulur (telefon \"offline\" görünür).\r\n" +
+                        "Açık olanı kullan ya da önce onu kapat.",
+                        "Telefon Ekranı", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             if (args.Length > 0 && args[0] == "--selftest")
             {
                 SelfTest();
