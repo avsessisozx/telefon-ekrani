@@ -12,6 +12,10 @@ Telefonun görüntüsünü [scrcpy](https://github.com/Genymobile/scrcpy) ile ak
 - **Kablosuz:** son kullanılan IP'yi hatırlar; açılışta ve bağlantı koparsa o IP'ye kendisi bağlanır. Telefon her açılışta 5555'te dinliyorsa (ör. [Redmi Sunucu](https://github.com/avsessisozx/redmi-sunucu) modülü) kablo hiç gerekmez.
 - **Tek adb kuralı:** yalnızca paketin içindeki `tools\adb.exe` kullanılır. Açılışta çalışan bütün adb sunucuları kapatılır, sunucu bu sürümle yeniden başlatılır. Böylece bilgisayardaki farklı adb sürümlerinin birbirini devre dışı bırakması engellenir.
 - **Anahtar kontrolü:** bilgisayarın ADB anahtarının parmak izini gösterir. Telefon bu anahtarı tanımıyorsa net bir **"Anahtar uyuşmuyor"** uyarısı verir ve ne yapılacağını söyler.
+- **Durum uyarısı (v1.2.0):** telefon recovery'ye, bootloader'a (fastboot) ya da sideload'a düşerse kart kırmızı olur, pencere öne gelir ve ses çalar. Telefon 30 sn bulunamazsa "USB kablosunu tak", 90 sn "offline" kalırsa (donmuş) "güç tuşuna 15 sn bas" der.
+- **Kurtarma düğmeleri:** *Android'i başlat*, *Recovery*, *Bootloader*. Her biri onay ister; recovery/bootloader'dan normal açılış adb ya da fastboot ile yapılır. Silme/format düğmesi **yoktur**.
+- **Recovery ekranını gör:** telefon OrangeFox recovery'deyken ekranın görüntüsünü 3 sn'de bir gösterir (yalnız bakmak için; dokunma yok). Telefon recovery'den çıkınca kendiliğinden durur.
+- **Ne oldu? (rapor):** pil, kablo/şarj kaynağı, açık kalma süresi, son açılış nedenleri ve Redmi Sunucu günlüğünün son satırları. Android'de ve recovery'de çalışır; *Kopyala* ile paylaşılır.
 
 ## İndirme ve çalıştırma
 
@@ -31,6 +35,7 @@ Cihaz hazırsa ekran kendiliğinden açılır. Kurulum gerekmez: adb ve scrcpy p
 | `tools\AdbWinApi.dll`, `tools\AdbWinUsbApi.dll` | adb'nin USB sürücü katmanı |
 | `tools\scrcpy.exe` + `tools\*.dll` | Görüntü aktarımı ve kod çözme |
 | `tools\scrcpy-server` | Telefona itilen scrcpy sunucusu |
+| `tools\fastboot.exe`, `tools\libwinpthread-1.dll` | Bootloader modunu görmek ve oradan yeniden başlatmak |
 | `data\` | Çalışma anında oluşur (adb geçici dosyaları, hatırlanan kablosuz IP: `kablosuz-ip.txt`) |
 | `OKUBENI.txt` | Kısa kullanım notu |
 | `src\Program.cs` | Kaynak kodun tamamı |
@@ -79,6 +84,17 @@ recovery'nin decrypt ekranından PIN girilmesi gerekir.
 - USB hata ayıklama açık olmalı.
 - Kabloyu doğrudan anakart portuna tak, hub kullanma.
 
+### "Telefon recovery'de"
+
+Android kapalıdır, ekran aktarılamaz. **Wipe / Format'a dokunma.** "Recovery ekranını gör" ile
+ne gösterdiğine bak, "Ne oldu?" ile açılış nedenlerini oku, "Android'i başlat" ile normal aç.
+Pil bittiğinde ya da tuşlar takılı kalınca telefon recovery'de açılabilir.
+
+### "Telefon yanıt vermiyor"
+
+USB'de görünüyor ama adb "offline" kalıyor: telefon donmuştur. Güç tuşuna 15 sn basılı tut;
+telefon zorla yeniden başlar ve program kendiliğinden bağlanır.
+
 ### adb çakışması
 
 Program her açılışta çalışan adb süreçlerini kapatır ve kendi `tools\adb.exe`'siyle
@@ -100,6 +116,9 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 TelefonEkrani.exe --selftest
 type selftest.txt
 ```
+
+Diğer komut satırı seçenekleri: `--rapor` (rapor.txt yazar), `--recovery-ekran` (recovery.png yazar),
+`--recovery-gor` (yalnız recovery görüntüleyicisini açar).
 
 ## Notlar
 

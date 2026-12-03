@@ -18,6 +18,7 @@ namespace TelefonEkrani
         public string Serial = "";
         public string State = "";
         public string Model = "";
+        public bool Fastboot;
     }
 
     // ---------------------------------------------------------------- araclar
@@ -26,6 +27,7 @@ namespace TelefonEkrani
         public static string BaseDir = AppDomain.CurrentDomain.BaseDirectory;
         public static string AdbPath = "adb";
         public static string ScrcpyPath = "scrcpy";
+        public static string FastbootPath = null;
         public static bool AdbBundled;
 
         // adb, calisma klasorune yazamazsa (kisitli TEMP) sunucu hic acilmaz.
@@ -64,6 +66,11 @@ namespace TelefonEkrani
                 Path.Combine(BaseDir, "scrcpy.exe")
             });
             if (ScrcpyPath == null) ScrcpyPath = "scrcpy";
+
+            FastbootPath = First(new string[] {
+                Path.Combine(BaseDir, @"tools\fastboot.exe"),
+                Path.Combine(BaseDir, "fastboot.exe")
+            });
         }
 
         private static string First(string[] paths)
@@ -114,6 +121,83 @@ namespace TelefonEkrani
             {
                 return "HATA: " + ex.Message;
             }
+        }
+
+        // Ciktiyi bayt olarak okur (ekran goruntusu gibi ikili veriler icin).
+        public static byte[] RunBinary(string exe, string args, int timeoutMs, out string err)
+        {
+            err = "";
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.CreateNoWindow = true;
+                ApplyEnv(psi);
+                Process p = Process.Start(psi);
+                StringBuilder eb = new StringBuilder();
+                p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) lock (eb) { eb.AppendLine(e.Data); } };
+                p.BeginErrorReadLine();
+                MemoryStream ms = new MemoryStream();
+                Thread reader = new Thread(new ThreadStart(delegate
+                {
+                    try { p.StandardOutput.BaseStream.CopyTo(ms); } catch { }
+                }));
+                reader.IsBackground = true;
+                reader.Start();
+                if (!p.WaitForExit(timeoutMs))
+                {
+                    try { p.Kill(); } catch { }
+                    err = "zaman asimi";
+                }
+                reader.Join(3000);
+                lock (eb) { if (err.Length == 0) err = eb.ToString().Trim(); }
+                return ms.ToArray();
+            }
+            catch (Exception ex)
+            {
+                err = ex.Message;
+                return new byte[0];
+            }
+        }
+
+        // Fastboot (bootloader) modundaki cihazlar adb'de gorunmez; ayrica sorulur.
+        public static List<DeviceInfo> FastbootDevices()
+        {
+            List<DeviceInfo> list = new List<DeviceInfo>();
+            if (FastbootPath == null) return list;
+            string o = Run(FastbootPath, "devices", 5000);
+            string[] lines = o.Replace("\r", "").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string[] parts = lines[i].Trim().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2 || parts[1] != "fastboot") continue;
+                DeviceInfo d = new DeviceInfo();
+                d.Serial = parts[0];
+                d.State = "bootloader";
+                d.Fastboot = true;
+                list.Add(d);
+            }
+            return list;
+        }
+
+        // Kucuk bir kabuk betigini telefona yazip calistirir (tirnak sorunu olmasin diye).
+        // root: Android'de su ile calistir. Recovery zaten root.
+        public static string RunScript(DeviceInfo d, string script, bool root, int timeoutMs)
+        {
+            string local = Path.Combine(EnvDir, "betik.sh");
+            try
+            {
+                if (!Directory.Exists(EnvDir)) Directory.CreateDirectory(EnvDir);
+                File.WriteAllText(local, script.Replace("\r", ""), new UTF8Encoding(false));
+            }
+            catch (Exception ex) { return "HATA: " + ex.Message; }
+            string remote = d.State == "recovery" ? "/tmp/te_betik.sh" : "/data/local/tmp/te_betik.sh";
+            Run(AdbPath, "-s " + d.Serial + " push \"" + local + "\" " + remote, 15000);
+            string cmd = (root && d.State == "device") ? "su -c 'sh " + remote + "'" : "sh " + remote;
+            string o = Run(AdbPath, "-s " + d.Serial + " shell \"" + cmd + "; rm -f " + remote + "\"", timeoutMs);
+            return o;
         }
 
         public static List<DeviceInfo> Devices()
@@ -199,17 +283,38 @@ namespace TelefonEkrani
             return o.Contains("connected to") && !o.Contains("cannot") && !o.Contains("failed");
         }
 
+        // Oncelik: Android > recovery > bootloader/sideload > yetkisiz > baglaniyor.
+        public static int Rank(string state)
+        {
+            switch (state)
+            {
+                case "device": return 0;
+                case "recovery": return 1;
+                case "bootloader": return 2;
+                case "sideload": return 3;
+                case "unauthorized": return 4;
+                case "offline": return 6;
+                default: return 5;
+            }
+        }
+
         public static DeviceInfo Pick(List<DeviceInfo> list)
         {
-            DeviceInfo first = null;
+            DeviceInfo best = null;
             for (int i = 0; i < list.Count; i++)
             {
                 DeviceInfo d = list[i];
                 if (d.Serial.StartsWith("emulator-")) continue;
-                if (d.State == "device") return d;
-                if (first == null) first = d;
+                if (best == null || Rank(d.State) < Rank(best.State)) best = d;
             }
-            return first;
+            return best;
+        }
+
+        public static List<DeviceInfo> AllDevices()
+        {
+            List<DeviceInfo> l = Devices();
+            l.AddRange(FastbootDevices());
+            return l;
         }
     }
 
@@ -364,6 +469,185 @@ namespace TelefonEkrani
         }
     }
 
+    // ---------------------------------------------------------------- recovery ekrani
+    // Recovery'de screencap yok. OrangeFox ekrani once kendi bellegindeki bir yuzeye cizer;
+    // bu yuzey /proc/<pid>/mem uzerinden okunur. Redmi Note 10 Pro (sweet) + OrangeFox R12.1 icin.
+    internal static class RecoveryScreen
+    {
+        public const int Width = 1080, Height = 2400, Stride = 4352, Header = 0x1000;
+        public const int RegionSize = Stride * Height + Header;
+
+        private const string Script = @"
+import os, sys
+out = sys.stdout.buffer
+def hata(m):
+    out.write(b'HATA:' + m.encode()); out.flush(); sys.exit(0)
+pid = None
+for p in os.listdir('/proc'):
+    if p.isdigit():
+        try:
+            if os.readlink('/proc/%s/exe' % p).endswith('/recovery'):
+                pid = p; break
+        except OSError:
+            pass
+if pid is None:
+    hata('recovery sureci bulunamadi')
+start = None
+for line in open('/proc/%s/maps' % pid):
+    f = line.split(None, 5)
+    a, b = [int(x, 16) for x in f[0].split('-')]
+    if b - a == SIZE and f[1] == 'rw-p' and 'scudo:secondary' in line:
+        start = a; break
+if start is None:
+    hata('ekran yuzeyi bulunamadi')
+fd = os.open('/proc/%s/mem' % pid, os.O_RDONLY)
+off, end = start + HEADER, start + SIZE
+while off < end:
+    d = os.pread(fd, min(1 << 20, end - off), off)
+    if not d:
+        break
+    out.write(d)
+    off += len(d)
+out.flush()
+";
+
+        private static bool pushed;
+
+        // Yeni recovery oturumunda /tmp bostur; betik yeniden gonderilsin.
+        public static void Reset() { pushed = false; }
+
+        public static Bitmap Capture(string serial, out string err)
+        {
+            err = "";
+            if (!pushed)
+            {
+                string local = Path.Combine(Tool.EnvDir, "recovery_ekran.py");
+                try
+                {
+                    if (!Directory.Exists(Tool.EnvDir)) Directory.CreateDirectory(Tool.EnvDir);
+                    File.WriteAllText(local, Script.Replace("SIZE", RegionSize.ToString()).Replace("HEADER", Header.ToString()).Replace("\r", ""), new UTF8Encoding(false));
+                }
+                catch (Exception ex) { err = ex.Message; return null; }
+                string po = Tool.Run(Tool.AdbPath, "-s " + serial + " push \"" + local + "\" /tmp/te_ekran.py", 15000);
+                if (po.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0) { err = po.Trim(); return null; }
+                pushed = true;
+            }
+            byte[] data = Tool.RunBinary(Tool.AdbPath, "-s " + serial + " exec-out python3 /tmp/te_ekran.py", 30000, out err);
+            if (data.Length >= 5 && data[0] == 'H' && data[1] == 'A' && data[2] == 'T' && data[3] == 'A' && data[4] == ':')
+            {
+                err = Encoding.UTF8.GetString(data, 5, Math.Min(200, data.Length - 5));
+                return null;
+            }
+            if (data.Length < Stride * Height)
+            {
+                pushed = false;   // recovery yeniden baslamis olabilir, betik yeniden gonderilsin
+                if (err.Length == 0) err = "eksik veri (" + data.Length + " bayt)";
+                return null;
+            }
+            err = "";
+            Bitmap bmp = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            System.Drawing.Imaging.BitmapData bd = bmp.LockBits(new Rectangle(0, 0, Width, Height),
+                System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            byte[] row = new byte[bd.Stride];
+            for (int y = 0; y < Height; y++)
+            {
+                int src = y * Stride;
+                for (int x = 0; x < Width; x++)
+                {
+                    int i = src + x * 4, o = x * 4;
+                    row[o] = data[i + 2];      // RGBA -> BGRA
+                    row[o + 1] = data[i + 1];
+                    row[o + 2] = data[i];
+                    row[o + 3] = 255;
+                }
+                Marshal.Copy(row, 0, new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride), Width * 4);
+            }
+            bmp.UnlockBits(bd);
+            return bmp;
+        }
+    }
+
+    // ---------------------------------------------------------------- "ne oldu?" raporu
+    internal static class Report
+    {
+        private const string Common = @"
+echo ""--- pil ---""
+for f in capacity status temp; do echo ""$f: $(cat /sys/class/power_supply/battery/$f 2>/dev/null)""; done
+echo ""kablo (usb/present): $(cat /sys/class/power_supply/usb/present 2>/dev/null)""
+echo ""kaynak (usb/real_type): $(cat /sys/class/power_supply/usb/real_type 2>/dev/null)  (USB = bilgisayar portu)""
+echo ""--- acik kalma suresi ---""
+awk '{printf ""%d sa %d dk\n"", $1/3600, ($1%3600)/60}' /proc/uptime
+echo ""--- Redmi Sunucu gunlugu (son 25 satir) ---""
+tail -n 25 /data/adb/redmi-sunucu/gunluk.txt 2>&1
+";
+
+        private const string AndroidPart = @"
+echo ""--- acilis nedenleri (yeniden eskiye) ---""
+getprop persist.sys.boot.reason.history
+echo ""bu acilis: $(getprop sys.boot.reason)""
+";
+
+        private const string RecoveryPart = @"
+echo ""--- acilis nedenleri (yeniden eskiye) ---""
+if [ -f /data/property/persistent_properties ]; then
+  strings /data/property/persistent_properties 2>/dev/null | grep -A8 boot.reason.history | head -9
+else
+  echo ""/data okunamiyor (sifreli olabilir)""
+fi
+";
+
+        public static string Build(DeviceInfo d)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("Telefon Ekranı raporu  " + DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss"));
+            if (d == null)
+            {
+                sb.AppendLine("Durum: telefon görünmüyor (USB'de de Wi-Fi'de de yok).");
+                sb.AppendLine("Olası nedenler: şarjı bitmiş ya da kapalı; Wi-Fi'den düşmüş; USB kablosu takılı değil.");
+                sb.AppendLine("Yapılacak: USB kablosunu tak. Telefon kapalıysa şarja takıp güç tuşuna uzun bas.");
+                return sb.ToString();
+            }
+            sb.AppendLine("Cihaz: " + d.Serial + "   durum: " + StateName(d.State) + (Tool.IsWireless(d.Serial) ? "   (kablosuz)" : "   (USB)"));
+            if (d.State == "bootloader")
+            {
+                sb.AppendLine("Telefon bootloader (fastboot) modunda; Android ve recovery kapalı.");
+                sb.AppendLine(Tool.Run(Tool.FastbootPath, "-s " + d.Serial + " getvar current-slot", 6000).Trim());
+                sb.AppendLine("Yapılacak: \"Android'i başlat\" düğmesi.");
+                return sb.ToString();
+            }
+            if (d.State == "unauthorized")
+            {
+                sb.AppendLine("Telefon bu bilgisayarın anahtarını tanımıyor; bilgi okunamıyor. README > Anahtar onarımı.");
+                return sb.ToString();
+            }
+            if (d.State != "device" && d.State != "recovery")
+            {
+                sb.AppendLine("Bu durumda bilgi okunamıyor.");
+                if (d.State == "offline")
+                    sb.AppendLine("Telefon USB'de görünüyor ama cevap vermiyor. Bir dakikadan uzun sürerse donmuştur:\r\n" +
+                                  "güç tuşuna 15 sn basılı tut, telefon zorla yeniden başlar.");
+                return sb.ToString();
+            }
+            string script = Common + (d.State == "recovery" ? RecoveryPart : AndroidPart);
+            sb.Append(Tool.RunScript(d, script, true, 20000).Replace("\r", "").Replace("\n", "\r\n"));
+            return sb.ToString();
+        }
+
+        public static string StateName(string s)
+        {
+            switch (s)
+            {
+                case "device": return "Android açık";
+                case "recovery": return "recovery";
+                case "bootloader": return "bootloader (fastboot)";
+                case "sideload": return "sideload";
+                case "unauthorized": return "yetkisiz (anahtar uyuşmuyor)";
+                case "offline": return "bağlantı kuruluyor";
+                default: return s;
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- arayuz
     public class MainForm : Form
     {
@@ -384,6 +668,12 @@ namespace TelefonEkrani
         private LinkLabel lnkWireless;
         private LinkLabel lnkRefresh;
         private LinkLabel lnkDiag;
+        private Panel card;
+        private Button btnBootAndroid;
+        private Button btnBootRecovery;
+        private Button btnBootLoader;
+        private Button btnRecScreen;
+        private Button btnReport;
         private TextBox txtLog;
         private System.Windows.Forms.Timer tmr;
 
@@ -396,6 +686,12 @@ namespace TelefonEkrani
         private string savedIp = "";
         private volatile bool connecting;
         private DateTime lastConnectTry = DateTime.MinValue;
+        private DateTime missingSince = DateTime.MinValue;
+        private DateTime offlineSince = DateTime.MinValue;
+        private bool offlineLogged;
+        private string lastState = "";
+        private DeviceInfo current;
+        private RecoveryViewer viewer;
 
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
@@ -408,15 +704,15 @@ namespace TelefonEkrani
 
         private void BuildUi()
         {
-            this.Text = "Telefon Ekranı  v1.1.0";
-            this.ClientSize = new Size(424, 420);
+            this.Text = "Telefon Ekranı  v" + Version;
+            this.ClientSize = new Size(424, 520);
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = BG;
             this.Font = new Font("Segoe UI", 9f);
 
-            Panel card = new Panel();
+            card = new Panel();
             card.Location = new Point(16, 16);
             card.Size = new Size(392, 104);
             card.BackColor = CARD;
@@ -514,8 +810,26 @@ namespace TelefonEkrani
             lnkDiag.LinkClicked += new LinkLabelLinkClickedEventHandler(OnDiagnostics);
             this.Controls.Add(lnkDiag);
 
+            Label lblKurtar = new Label();
+            lblKurtar.Text = "Kurtarma";
+            lblKurtar.Location = new Point(16, 262);
+            lblKurtar.Size = new Size(392, 18);
+            lblKurtar.ForeColor = MUTED;
+            this.Controls.Add(lblKurtar);
+
+            btnBootAndroid = SmallButton("Android'i başlat", 16, 282, 150);
+            btnBootAndroid.Click += new EventHandler(delegate { Reboot("", "Telefon normal açılışla (Android) yeniden başlatılsın mı?"); });
+            btnBootRecovery = SmallButton("Recovery", 172, 282, 115);
+            btnBootRecovery.Click += new EventHandler(delegate { Reboot("recovery", "Telefon recovery'ye yeniden başlatılsın mı?"); });
+            btnBootLoader = SmallButton("Bootloader", 293, 282, 115);
+            btnBootLoader.Click += new EventHandler(delegate { Reboot("bootloader", "Telefon bootloader'a (fastboot) yeniden başlatılsın mı?"); });
+            btnRecScreen = SmallButton("Recovery ekranını gör", 16, 318, 190);
+            btnRecScreen.Click += new EventHandler(OnRecoveryScreen);
+            btnReport = SmallButton("Ne oldu? (rapor)", 212, 318, 196);
+            btnReport.Click += new EventHandler(OnReport);
+
             txtLog = new TextBox();
-            txtLog.Location = new Point(16, 260);
+            txtLog.Location = new Point(16, 360);
             txtLog.Size = new Size(392, 144);
             txtLog.Multiline = true;
             txtLog.ReadOnly = true;
@@ -526,17 +840,132 @@ namespace TelefonEkrani
             txtLog.Font = new Font("Consolas", 8f);
             this.Controls.Add(txtLog);
 
+            UpdateRescueButtons(null);
+
             tmr = new System.Windows.Forms.Timer();
             tmr.Interval = 2500;
             tmr.Tick += new EventHandler(delegate { RefreshState(); });
         }
 
+        public const string Version = "1.2.0";
+
+        private Button SmallButton(string text, int x, int y, int w)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.Location = new Point(x, y);
+            b.Size = new Size(w, 30);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderColor = Color.FromArgb(60, 63, 72);
+            b.BackColor = CARD;
+            b.ForeColor = TXT;
+            b.Cursor = Cursors.Hand;
+            this.Controls.Add(b);
+            return b;
+        }
+
+        private void UpdateRescueButtons(DeviceInfo d)
+        {
+            bool canReboot = d != null && (d.State == "device" || d.State == "recovery" || d.State == "sideload" || d.State == "bootloader");
+            btnBootAndroid.Enabled = canReboot;
+            btnBootRecovery.Enabled = canReboot;
+            btnBootLoader.Enabled = canReboot;
+            btnRecScreen.Enabled = d != null && d.State == "recovery";
+            btnRecScreen.BackColor = btnRecScreen.Enabled ? ACCENT : CARD;
+            btnBootAndroid.BackColor = (d != null && (d.State == "recovery" || d.State == "bootloader")) ? ACCENT : CARD;
+        }
+
+        // Yeniden baslatma: Android/recovery'de adb, bootloader'da fastboot ile.
+        private void Reboot(string target, string question)
+        {
+            DeviceInfo d = current;
+            if (d == null) { Log("Telefon görünmüyor; yeniden başlatılamaz."); return; }
+            if (MessageBox.Show(this, question, "Telefon Ekranı", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            string exe, args;
+            if (d.Fastboot)
+            {
+                exe = Tool.FastbootPath;
+                args = "-s " + d.Serial + " reboot" + (target.Length > 0 ? " " + target : "");
+            }
+            else
+            {
+                exe = Tool.AdbPath;
+                args = "-s " + d.Serial + " reboot" + (target.Length > 0 ? " " + target : "");
+            }
+            Log("Yeniden başlatılıyor" + (target.Length > 0 ? " (" + target + ")" : " (Android)") + "...");
+            Thread t = new Thread(new ThreadStart(delegate
+            {
+                string o = Tool.Run(exe, args, 20000).Trim();
+                try { this.BeginInvoke((MethodInvoker)delegate { if (o.Length > 0) Log(o); RefreshState(); }); } catch { }
+            }));
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnRecoveryScreen(object sender, EventArgs e)
+        {
+            if (current == null || current.State != "recovery") { Log("Telefon recovery'de değil."); return; }
+            if (viewer == null || viewer.IsDisposed)
+            {
+                viewer = new RecoveryViewer(current.Serial);
+                viewer.Show(this);
+            }
+            else viewer.Activate();
+        }
+
+        private void OnReport(object sender, EventArgs e)
+        {
+            DeviceInfo d = current;
+            btnReport.Enabled = false;
+            Log("Rapor hazırlanıyor...");
+            Thread t = new Thread(new ThreadStart(delegate
+            {
+                string r;
+                try { r = Report.Build(d); } catch (Exception ex) { r = "Rapor hazırlanamadı: " + ex.Message; }
+                try
+                {
+                    this.BeginInvoke((MethodInvoker)delegate
+                    {
+                        btnReport.Enabled = true;
+                        ShowReport(r);
+                    });
+                }
+                catch { }
+            }));
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void ShowReport(string text)
+        {
+            Form f = new Form();
+            f.Text = "Ne oldu?";
+            f.ClientSize = new Size(620, 520);
+            f.StartPosition = FormStartPosition.CenterParent;
+            f.BackColor = BG; f.ForeColor = TXT; f.Font = this.Font;
+            TextBox tb = new TextBox();
+            tb.Multiline = true; tb.ReadOnly = true; tb.ScrollBars = ScrollBars.Both; tb.WordWrap = false;
+            tb.Location = new Point(12, 12); tb.Size = new Size(596, 456);
+            tb.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            tb.BackColor = Color.FromArgb(16, 17, 20); tb.ForeColor = TXT; tb.Font = new Font("Consolas", 8.5f);
+            tb.Text = text;
+            f.Controls.Add(tb);
+            Button kop = new Button();
+            kop.Text = "Kopyala"; kop.Location = new Point(508, 478); kop.Size = new Size(100, 30);
+            kop.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            kop.FlatStyle = FlatStyle.Flat; kop.BackColor = ACCENT; kop.ForeColor = Color.White;
+            kop.Click += new EventHandler(delegate { try { Clipboard.SetText(text); kop.Text = "Kopyalandı"; } catch { } });
+            f.Controls.Add(kop);
+            f.Show(this);
+        }
+
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            Log("Telefon Ekranı v1.1.0");
+            Log("Telefon Ekranı v" + Version);
             Log("adb    : " + Tool.AdbPath);
             Log("scrcpy : " + Tool.ScrcpyPath);
+            if (Tool.FastbootPath == null) Log("Not: tools\\fastboot.exe yok, bootloader modu algılanmaz.");
             if (!Tool.AdbBundled)
                 Log("UYARI: tools\\adb.exe yok, PATH'teki adb kullanılıyor (sürüm çakışması olabilir).");
 
@@ -579,29 +1008,59 @@ namespace TelefonEkrani
             lblDetail.Text = detail;
         }
 
+        private void SetCardAlert(bool alert)
+        {
+            Color c = alert ? Color.FromArgb(70, 38, 38) : CARD;
+            card.BackColor = c; lblStatus.BackColor = c; lblDetail.BackColor = c;
+        }
+
         private void RefreshState()
         {
             if (busy) return;
             busy = true;
             try
             {
-                List<DeviceInfo> list = Tool.Devices();
+                List<DeviceInfo> list = Tool.AllDevices();
                 DeviceInfo d = Tool.Pick(list);
+                current = d;
+                UpdateRescueButtons(d);
+
+                string st = d == null ? "" : d.State;
+                if (st != lastState)
+                {
+                    if (st.Length > 0 && st != "offline") Log("Durum: " + Report.StateName(st) + "  (" + d.Serial + ")");
+                    if (st == "recovery" || st == "bootloader" || st == "sideload")
+                    {
+                        // Ekrani olmayan telefon icin dikkat cek
+                        try { this.WindowState = FormWindowState.Normal; this.Activate(); } catch { }
+                        System.Media.SystemSounds.Exclamation.Play();
+                    }
+                    lastState = st;
+                }
+                SetCardAlert(st == "recovery" || st == "bootloader" || st == "sideload" || (d == null && MissingLong()));
 
                 if ((d == null || d.State != "device") && savedIp.Length > 0)
                     TryReconnectInBackground();
 
                 if (d == null)
                 {
-                    SetStatus("●  Telefon bağlı değil", MUTED,
-                        savedIp.Length > 0
-                            ? "Kablosuz aranıyor: " + savedIp + ":5555  (ya da USB kablosunu tak)"
-                            : "USB kablosunu tak ya da \"Kablosuz bağlan\" ile IP gir.");
+                    if (missingSince == DateTime.MinValue) missingSince = DateTime.Now;
+                    if (MissingLong() && savedIp.Length > 0)
+                        SetStatus("●  Telefon bulunamadı", WARN,
+                            "Wi-Fi'de (" + savedIp + ") yanıt yok: kapalı, şarjı bitmiş ya da ağdan düşmüş olabilir.\r\n" +
+                            "USB kablosunu tak; takınca kendiliğinden devam eder. \"Ne oldu?\" ile bak.");
+                    else
+                        SetStatus("●  Telefon bağlı değil", MUTED,
+                            savedIp.Length > 0
+                                ? "Kablosuz aranıyor: " + savedIp + ":5555  (ya da USB kablosunu tak)"
+                                : "USB kablosunu tak ya da \"Kablosuz bağlan\" ile IP gir.");
                     lastAuto = "";
                     unauthorizedLogged = false;
                     UpdateButton();
                     return;
                 }
+                missingSince = DateTime.MinValue;
+                if (d.State != "offline") { offlineSince = DateTime.MinValue; offlineLogged = false; }
 
                 if (d.State == "unauthorized")
                 {
@@ -635,9 +1094,43 @@ namespace TelefonEkrani
                         StartMirror(false, true);
                     }
                 }
+                else if (d.State == "recovery")
+                {
+                    lastAuto = "";
+                    SetStatus("●  Telefon recovery'de", ERR,
+                        "Android kapalı, ekran aktarılamaz. Wipe / Format'a dokunma.\r\n" +
+                        "Çıkmak için: \"Android'i başlat\". Bakmak için: \"Recovery ekranını gör\".");
+                }
+                else if (d.State == "bootloader")
+                {
+                    lastAuto = "";
+                    SetStatus("●  Telefon bootloader'da (fastboot)", ERR,
+                        "Android ve recovery kapalı. \"Android'i başlat\" ile normal aç.");
+                }
+                else if (d.State == "sideload")
+                {
+                    lastAuto = "";
+                    SetStatus("●  Telefon sideload modunda", ERR,
+                        "Recovery güncelleme bekliyor. \"Android'i başlat\" ile normal aç.");
+                }
                 else if (d.State == "offline")
                 {
-                    SetStatus("●  Bağlantı kuruluyor...", WARN, d.Serial + "   •   " + d.State);
+                    if (offlineSince == DateTime.MinValue) offlineSince = DateTime.Now;
+                    if ((DateTime.Now - offlineSince).TotalSeconds >= 90)
+                    {
+                        SetCardAlert(true);
+                        SetStatus("●  Telefon yanıt vermiyor", ERR,
+                            "USB'de görünüyor ama bağlantıya cevap vermiyor; donmuş olabilir.\r\n" +
+                            "Güç tuşuna 15 sn basılı tut (zorla yeniden başlatır).");
+                        if (!offlineLogged)
+                        {
+                            offlineLogged = true;
+                            Log("Telefon 90 sn'dir 'offline': donmus olabilir. Guc tusuna 15 sn bas.");
+                            System.Media.SystemSounds.Exclamation.Play();
+                        }
+                    }
+                    else
+                        SetStatus("●  Bağlantı kuruluyor...", WARN, d.Serial + "   •   " + d.State);
                 }
                 else
                 {
@@ -649,6 +1142,11 @@ namespace TelefonEkrani
             {
                 busy = false;
             }
+        }
+
+        private bool MissingLong()
+        {
+            return missingSince != DateTime.MinValue && (DateTime.Now - missingSince).TotalSeconds >= 30;
         }
 
         // Kayitli IP'ye arka planda yeniden baglan (en sik 8 sn'de bir; arayuz donmasin)
@@ -936,6 +1434,40 @@ namespace TelefonEkrani
                 SelfTest();
                 return;
             }
+            // Yalniz recovery ekrani penceresi
+            if (args.Length > 0 && args[0] == "--recovery-gor")
+            {
+                Tool.Locate();
+                DeviceInfo rd = Tool.Pick(Tool.AllDevices());
+                Application.EnableVisualStyles();
+                Application.Run(new RecoveryViewer(rd != null ? rd.Serial : ""));
+                return;
+            }
+            // Test: "--rapor" raporu, "--recovery-ekran" recovery ekranini dosyaya yazar.
+            if (args.Length > 0 && (args[0] == "--rapor" || args[0] == "--recovery-ekran"))
+            {
+                Tool.Locate();
+                AdbGuard.EnsureSingle(Tool.AdbPath);
+                DeviceInfo d = null;
+                for (int i = 0; i < 6 && d == null; i++)
+                {
+                    d = Tool.Pick(Tool.AllDevices());
+                    if (d == null) Thread.Sleep(1000);
+                }
+                string outDir = AppDomain.CurrentDomain.BaseDirectory;
+                if (args[0] == "--rapor")
+                {
+                    File.WriteAllText(Path.Combine(outDir, "rapor.txt"), Report.Build(d), Encoding.UTF8);
+                }
+                else
+                {
+                    string err = "cihaz recovery'de degil";
+                    Bitmap bmp = (d != null && d.State == "recovery") ? RecoveryScreen.Capture(d.Serial, out err) : null;
+                    if (bmp != null) bmp.Save(Path.Combine(outDir, "recovery.png"), System.Drawing.Imaging.ImageFormat.Png);
+                    else File.WriteAllText(Path.Combine(outDir, "recovery-hata.txt"), err ?? "", Encoding.UTF8);
+                }
+                return;
+            }
             try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -1001,6 +1533,105 @@ namespace TelefonEkrani
         {
             try { File.AppendAllText(path, "STEP " + name + " " + DateTime.Now.ToString("HH:mm:ss") + "\r\n"); }
             catch { }
+        }
+    }
+
+    // ---------------------------------------------------------------- recovery ekrani penceresi
+    public class RecoveryViewer : Form
+    {
+        private readonly string serial;
+        private PictureBox pic;
+        private Label lbl;
+        private System.Windows.Forms.Timer tmr;
+        private volatile bool working;
+
+        public RecoveryViewer(string serial)
+        {
+            this.serial = serial;
+            RecoveryScreen.Reset();
+            this.Text = "Recovery ekranı";
+            this.ClientSize = new Size(380, 860);
+            this.BackColor = Color.FromArgb(23, 24, 28);
+            this.ForeColor = Color.FromArgb(240, 242, 245);
+            this.Font = new Font("Segoe UI", 9f);
+            this.StartPosition = FormStartPosition.CenterParent;
+
+            lbl = new Label();
+            lbl.Dock = DockStyle.Top;
+            lbl.Height = 40;
+            lbl.Padding = new Padding(8, 4, 8, 4);
+            lbl.ForeColor = Color.FromArgb(150, 157, 168);
+            lbl.Text = "Görüntü alınıyor... (yalnız izleme; dokunma çalışmaz)";
+            this.Controls.Add(lbl);
+
+            pic = new PictureBox();
+            pic.Dock = DockStyle.Fill;
+            pic.SizeMode = PictureBoxSizeMode.Zoom;
+            pic.BackColor = Color.Black;
+            this.Controls.Add(pic);
+            pic.BringToFront();
+
+            tmr = new System.Windows.Forms.Timer();
+            tmr.Interval = 3000;
+            tmr.Tick += new EventHandler(delegate { Grab(); });
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            Grab();
+            tmr.Start();
+        }
+
+        private void Grab()
+        {
+            if (working) return;
+            working = true;
+            Thread t = new Thread(new ThreadStart(delegate
+            {
+                string err;
+                Bitmap b = null;
+                string st = Tool.Run(Tool.AdbPath, "-s " + serial + " get-state", 5000).Trim();
+                if (st != "recovery")
+                {
+                    working = false;
+                    try
+                    {
+                        this.BeginInvoke((MethodInvoker)delegate
+                        {
+                            tmr.Stop();
+                            lbl.Text = "Telefon artık recovery'de değil" + (st == "device" ? " (Android açıldı)." : ".") + " Bu pencereyi kapatabilirsin.";
+                        });
+                    }
+                    catch { }
+                    return;
+                }
+                try { b = RecoveryScreen.Capture(serial, out err); } catch (Exception ex) { err = ex.Message; }
+                working = false;
+                try
+                {
+                    this.BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (b != null)
+                        {
+                            Image old = pic.Image;
+                            pic.Image = b;
+                            if (old != null) old.Dispose();
+                            lbl.Text = "Son görüntü: " + DateTime.Now.ToString("HH:mm:ss") + "  (3 sn'de bir yenilenir; yalnız izleme)";
+                        }
+                        else lbl.Text = "Görüntü alınamadı: " + err;
+                    });
+                }
+                catch { if (b != null) b.Dispose(); }
+            }));
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            tmr.Stop();
+            base.OnFormClosing(e);
         }
     }
 }

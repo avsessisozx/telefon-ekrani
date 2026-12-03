@@ -1,6 +1,7 @@
 param(
-    [string]$Version = "1.1.0",
-    [string]$ScrcpyDir = "E:\deepseek\denememe\tools\scrcpy-win64-v5.0.1"
+    [string]$Version = "1.2.0",
+    [string]$ScrcpyDir = "E:\deepseek\denememe\tools\scrcpy-win64-v5.0.1",
+    [string]$FastbootExe = "C:\adb\platform-tools\fastboot.exe"
 )
 
 $ErrorActionPreference = "Stop"
@@ -106,6 +107,12 @@ New-Item -ItemType Directory -Force -Path (Join-Path $dist "tools") | Out-Null
 
 Copy-Item $exe $dist -Force
 Copy-Item (Join-Path $ScrcpyDir "*") (Join-Path $dist "tools") -Recurse -Force
+# fastboot: bootloader modunu gormek ve oradan yeniden baslatmak icin
+if (Test-Path $FastbootExe) {
+    Copy-Item $FastbootExe (Join-Path $dist "tools") -Force
+    $pt = Join-Path (Split-Path $FastbootExe) "libwinpthread-1.dll"
+    if (Test-Path $pt) { Copy-Item $pt (Join-Path $dist "tools") -Force }
+} else { Write-Host "  UYARI: fastboot.exe yok, bootloader algilanmaz" }
 
 $okube = @"
 TELEFON EKRANI  v$Version
@@ -132,6 +139,13 @@ Gereksinimler:
 Ayarlar:
   Kalite  : Hizli (800) / Dengeli (1024) / Yuksek (1600)
   Otomatik: Kablo takilinca kendiliginden acilir.
+
+Kurtarma (v1.2.0):
+  Telefon recovery / bootloader'a duserse kart kirmizi olur, ses calar.
+  "Android'i baslat" telefonu normal acar. Wipe / Format'a dokunmayin.
+  "Recovery ekranini gor" recovery ekraninin goruntusunu gosterir.
+  "Ne oldu?" pil, kablo, acilis nedenleri ve sunucu gunlugunu gosterir.
+  Telefon "yanit vermiyor" derse guc tusuna 15 sn basili tutun.
 
 Github: https://github.com/avsessisozx
 "@
