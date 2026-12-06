@@ -12,6 +12,16 @@ using System.Windows.Forms;
 
 namespace TelefonEkrani
 {
+    // ---------------------------------------------------------------- dil
+    // Windows arayuz dili Turkce ise Turkce, degilse Ingilizce.
+    internal static class L
+    {
+        // TE_LANG=en / tr ile elle secilebilir (deneme icin).
+        public static readonly bool TR =
+            (Environment.GetEnvironmentVariable("TE_LANG") ??
+             System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName) == "tr";
+        public static string T(string tr, string en) { return TR ? tr : en; }
+    }
     // ---------------------------------------------------------------- cihaz
     internal class DeviceInfo
     {
@@ -149,7 +159,7 @@ namespace TelefonEkrani
                 if (!p.WaitForExit(timeoutMs))
                 {
                     try { p.Kill(); } catch { }
-                    err = "zaman asimi";
+                    err = L.T("zaman asimi", "timed out");
                 }
                 reader.Join(3000);
                 lock (eb) { if (err.Length == 0) err = eb.ToString().Trim(); }
@@ -351,10 +361,10 @@ namespace TelefonEkrani
             {
                 try
                 {
-                    if (!KeyExists) return "(anahtar yok)";
+                    if (!KeyExists) return L.T("(anahtar yok)", "(no key)");
                     string text = File.ReadAllText(KeyPubPath).Trim();
                     string[] parts = text.Split(' ');
-                    if (parts.Length < 1) return "(okunamadi)";
+                    if (parts.Length < 1) return L.T("(okunamadi)", "(unreadable)");
                     byte[] raw = Convert.FromBase64String(parts[0]);
                     using (SHA256 sha = SHA256.Create())
                     {
@@ -364,7 +374,7 @@ namespace TelefonEkrani
                         return sb.ToString();
                     }
                 }
-                catch { return "(okunamadi)"; }
+                catch { return L.T("(okunamadi)", "(unreadable)"); }
             }
         }
 
@@ -391,7 +401,7 @@ namespace TelefonEkrani
                 catch { }
             }
             if (killed > 0)
-                Notes.Add(killed + " adet calisan adb sunucusu kapatildi.");
+                Notes.Add(killed + L.T(" adet calisan adb sunucusu kapatildi.", " running adb server(s) stopped."));
 
             // 2) PATH'te baska adb kopyasi var mi (bilgi amacli)
             int pathCopies = 0;
@@ -413,7 +423,7 @@ namespace TelefonEkrani
             }
             catch { }
             if (pathCopies > 0)
-                Notes.Add("PATH'te " + pathCopies + " adet baska adb.exe var (kullanilmiyor).");
+                Notes.Add(L.T("PATH'te ", "PATH has ") + pathCopies + L.T(" adet baska adb.exe var (kullanilmiyor).", " other adb.exe (not used)."));
 
             // 3) Kendi sunucumuzu sifirla ve baslat
             Tool.Run(adbPath, "kill-server", 8000);
@@ -422,7 +432,7 @@ namespace TelefonEkrani
             if (startOut.IndexOf("doesn't match", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 VersionClashFixed = true;
-                Notes.Add("Surum cakismasi bulundu, sunucu bu surumle yeniden baslatildi.");
+                Notes.Add(L.T("Surum cakismasi bulundu, sunucu bu surumle yeniden baslatildi.", "Version clash found, server restarted with this version."));
             }
 
             bool serverOk = false;
@@ -433,7 +443,7 @@ namespace TelefonEkrani
                 Thread.Sleep(600);
             }
             if (!serverOk)
-                Notes.Add("UYARI: adb sunucusu baslatilamadi (port mesgul olabilir).");
+                Notes.Add(L.T("UYARI: adb sunucusu baslatilamadi (port mesgul olabilir).", "WARNING: adb server could not start (port may be busy)."));
 
             // 4) Surum
             string v = Tool.Run(adbPath, "version", 8000);
@@ -451,7 +461,7 @@ namespace TelefonEkrani
             // 5) PC anahtari yoksa olustur
             if (!KeyExists)
             {
-                Notes.Add("PC anahtari yok, olusturuluyor...");
+                Notes.Add(L.T("PC anahtari yok, olusturuluyor...", "No PC key, creating one..."));
                 try
                 {
                     string dir = Path.GetDirectoryName(KeyPubPath);
@@ -460,11 +470,11 @@ namespace TelefonEkrani
                 }
                 catch { }
                 if (!KeyExists) Tool.Run(adbPath, "devices", 8000);
-                Notes.Add(KeyExists ? "Anahtar olusturuldu." : "DIKKAT: anahtar olusturulamadi!");
+                Notes.Add(KeyExists ? L.T("Anahtar olusturuldu.", "Key created.") : L.T("DIKKAT: anahtar olusturulamadi!", "WARNING: key could not be created!"));
             }
 
-            Notes.Add("adb: " + Path.GetFileName(adbPath) + "  surum " + ClientVersion);
-            Notes.Add("PC anahtari: " + Fingerprint + "  (" +
+            Notes.Add("adb: " + Path.GetFileName(adbPath) + L.T("  surum ", "  version ") + ClientVersion);
+            Notes.Add(L.T("PC anahtari: ", "PC key: ") + Fingerprint + "  (" +
                       (KeyDate == DateTime.MinValue ? "-" : KeyDate.ToString("dd.MM.yyyy")) + ")");
         }
     }
@@ -541,7 +551,7 @@ out.flush()
             if (data.Length < Stride * Height)
             {
                 pushed = false;   // recovery yeniden baslamis olabilir, betik yeniden gonderilsin
-                if (err.Length == 0) err = "eksik veri (" + data.Length + " bayt)";
+                if (err.Length == 0) err = L.T("eksik veri (", "incomplete data (") + data.Length + L.T(" bayt)", " bytes)");
                 return null;
             }
             err = "";
@@ -599,33 +609,33 @@ fi
         public static string Build(DeviceInfo d)
         {
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("Telefon Ekranı raporu  " + DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss"));
+            sb.AppendLine(L.T("Telefon Ekranı raporu  ", "Telefon Ekrani report  ") + DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss"));
             if (d == null)
             {
-                sb.AppendLine("Durum: telefon görünmüyor (USB'de de Wi-Fi'de de yok).");
-                sb.AppendLine("Olası nedenler: şarjı bitmiş ya da kapalı; Wi-Fi'den düşmüş; USB kablosu takılı değil.");
-                sb.AppendLine("Yapılacak: USB kablosunu tak. Telefon kapalıysa şarja takıp güç tuşuna uzun bas.");
+                sb.AppendLine(L.T("Durum: telefon görünmüyor (USB'de de Wi-Fi'de de yok).", "Status: phone not visible (neither on USB nor on Wi-Fi)."));
+                sb.AppendLine(L.T("Olası nedenler: şarjı bitmiş ya da kapalı; Wi-Fi'den düşmüş; USB kablosu takılı değil.", "Possible causes: battery empty or powered off; dropped from Wi-Fi; USB cable not connected."));
+                sb.AppendLine(L.T("Yapılacak: USB kablosunu tak. Telefon kapalıysa şarja takıp güç tuşuna uzun bas.", "What to do: plug in the USB cable. If the phone is off, charge it and long-press the power button."));
                 return sb.ToString();
             }
-            sb.AppendLine("Cihaz: " + d.Serial + "   durum: " + StateName(d.State) + (Tool.IsWireless(d.Serial) ? "   (kablosuz)" : "   (USB)"));
+            sb.AppendLine(L.T("Cihaz: ", "Device: ") + d.Serial + L.T("   durum: ", "   state: ") + StateName(d.State) + (Tool.IsWireless(d.Serial) ? L.T("   (kablosuz)", "   (wireless)") : "   (USB)"));
             if (d.State == "bootloader")
             {
-                sb.AppendLine("Telefon bootloader (fastboot) modunda; Android ve recovery kapalı.");
+                sb.AppendLine(L.T("Telefon bootloader (fastboot) modunda; Android ve recovery kapalı.", "Phone is in bootloader (fastboot) mode; Android and recovery are off."));
                 sb.AppendLine(Tool.Run(Tool.FastbootPath, "-s " + d.Serial + " getvar current-slot", 6000).Trim());
-                sb.AppendLine("Yapılacak: \"Android'i başlat\" düğmesi.");
+                sb.AppendLine(L.T("Yapılacak: \"Android'i başlat\" düğmesi.", "What to do: press \"Start Android\"."));
                 return sb.ToString();
             }
             if (d.State == "unauthorized")
             {
-                sb.AppendLine("Telefon bu bilgisayarın anahtarını tanımıyor; bilgi okunamıyor. README > Anahtar onarımı.");
+                sb.AppendLine(L.T("Telefon bu bilgisayarın anahtarını tanımıyor; bilgi okunamıyor. README > Anahtar onarımı.", "The phone does not trust this PC's key; nothing can be read. See README > Key repair."));
                 return sb.ToString();
             }
             if (d.State != "device" && d.State != "recovery")
             {
-                sb.AppendLine("Bu durumda bilgi okunamıyor.");
+                sb.AppendLine(L.T("Bu durumda bilgi okunamıyor.", "Nothing can be read in this state."));
                 if (d.State == "offline")
-                    sb.AppendLine("Telefon USB'de görünüyor ama adb cevap vermiyor. Android yine de açık olabilir\r\n" +
-                                  "(sunucu çalışıyor olabilir). Kabloyu çıkarıp tak; düzelmezse güç tuşuna 15 sn bas.");
+                    sb.AppendLine(L.T("Telefon USB'de görünüyor ama adb cevap vermiyor. Android yine de açık olabilir\r\n", "The phone shows on USB but adb does not answer. Android may still be running\r\n") +
+                                  L.T("(sunucu çalışıyor olabilir). Kabloyu çıkarıp tak; düzelmezse güç tuşuna 15 sn bas.", "(a server may be running). Unplug and replug the cable; if that fails, hold power for 15 s."));
                 return sb.ToString();
             }
             string script = Common + (d.State == "recovery" ? RecoveryPart : AndroidPart);
@@ -637,12 +647,12 @@ fi
         {
             switch (s)
             {
-                case "device": return "Android açık";
+                case "device": return L.T("Android açık", "Android running");
                 case "recovery": return "recovery";
                 case "bootloader": return "bootloader (fastboot)";
                 case "sideload": return "sideload";
-                case "unauthorized": return "yetkisiz (anahtar uyuşmuyor)";
-                case "offline": return "bağlantı kuruluyor";
+                case "unauthorized": return L.T("yetkisiz (anahtar uyuşmuyor)", "unauthorized (key mismatch)");
+                case "offline": return L.T("bağlantı kuruluyor", "connecting");
                 default: return s;
             }
         }
@@ -726,7 +736,7 @@ fi
             lblStatus.Font = new Font("Segoe UI Semibold", 12f);
             lblStatus.ForeColor = MUTED;
             lblStatus.BackColor = CARD;
-            lblStatus.Text = "●  Hazırlanıyor...";
+            lblStatus.Text = L.T("●  Hazırlanıyor...", "●  Starting...");
             card.Controls.Add(lblStatus);
 
             lblDetail = new Label();
@@ -747,13 +757,13 @@ fi
             btnOpen.BackColor = ACCENT;
             btnOpen.ForeColor = Color.White;
             btnOpen.Font = new Font("Segoe UI Semibold", 13f);
-            btnOpen.Text = "▶   Ekranı Aç";
+            btnOpen.Text = L.T("▶   Ekranı Aç", "▶   Open Screen");
             btnOpen.Cursor = Cursors.Hand;
             btnOpen.Click += new EventHandler(OnMainButton);
             this.Controls.Add(btnOpen);
 
             Label lblQ = new Label();
-            lblQ.Text = "Kalite";
+            lblQ.Text = L.T("Kalite", "Quality");
             lblQ.Location = new Point(16, 202);
             lblQ.Size = new Size(48, 22);
             lblQ.ForeColor = MUTED;
@@ -766,14 +776,14 @@ fi
             cmbQuality.FlatStyle = FlatStyle.Flat;
             cmbQuality.BackColor = CARD;
             cmbQuality.ForeColor = TXT;
-            cmbQuality.Items.Add("Hızlı (800)");
-            cmbQuality.Items.Add("Dengeli (1024)");
-            cmbQuality.Items.Add("Yüksek (1600)");
+            cmbQuality.Items.Add(L.T("Hızlı (800)", "Fast (800)"));
+            cmbQuality.Items.Add(L.T("Dengeli (1024)", "Balanced (1024)"));
+            cmbQuality.Items.Add(L.T("Yüksek (1600)", "High (1600)"));
             cmbQuality.SelectedIndex = 1;
             this.Controls.Add(cmbQuality);
 
             chkAuto = new CheckBox();
-            chkAuto.Text = "Bağlanınca otomatik aç";
+            chkAuto.Text = L.T("Bağlanınca otomatik aç", "Auto-open on connect");
             chkAuto.Location = new Point(210, 199);
             chkAuto.Size = new Size(198, 24);
             chkAuto.ForeColor = TXT;
@@ -782,7 +792,7 @@ fi
             this.Controls.Add(chkAuto);
 
             lnkRefresh = new LinkLabel();
-            lnkRefresh.Text = "Yenile";
+            lnkRefresh.Text = L.T("Yenile", "Refresh");
             lnkRefresh.Location = new Point(16, 232);
             lnkRefresh.Size = new Size(60, 20);
             lnkRefresh.LinkColor = ACCENT;
@@ -792,7 +802,7 @@ fi
             this.Controls.Add(lnkRefresh);
 
             lnkWireless = new LinkLabel();
-            lnkWireless.Text = "Kablosuz bağlan";
+            lnkWireless.Text = L.T("Kablosuz bağlan", "Connect wirelessly");
             lnkWireless.Location = new Point(76, 232);
             lnkWireless.Size = new Size(120, 20);
             lnkWireless.LinkColor = ACCENT;
@@ -802,7 +812,7 @@ fi
             this.Controls.Add(lnkWireless);
 
             lnkDiag = new LinkLabel();
-            lnkDiag.Text = "Tanılama";
+            lnkDiag.Text = L.T("Tanılama", "Diagnostics");
             lnkDiag.Location = new Point(200, 232);
             lnkDiag.Size = new Size(80, 20);
             lnkDiag.LinkColor = ACCENT;
@@ -812,21 +822,21 @@ fi
             this.Controls.Add(lnkDiag);
 
             Label lblKurtar = new Label();
-            lblKurtar.Text = "Kurtarma";
+            lblKurtar.Text = L.T("Kurtarma", "Recovery tools");
             lblKurtar.Location = new Point(16, 262);
             lblKurtar.Size = new Size(392, 18);
             lblKurtar.ForeColor = MUTED;
             this.Controls.Add(lblKurtar);
 
-            btnBootAndroid = SmallButton("Android'i başlat", 16, 282, 150);
-            btnBootAndroid.Click += new EventHandler(delegate { Reboot("", "Telefon normal açılışla (Android) yeniden başlatılsın mı?"); });
+            btnBootAndroid = SmallButton(L.T("Android'i başlat", "Start Android"), 16, 282, 150);
+            btnBootAndroid.Click += new EventHandler(delegate { Reboot("", L.T("Telefon normal açılışla (Android) yeniden başlatılsın mı?", "Reboot the phone normally (into Android)?")); });
             btnBootRecovery = SmallButton("Recovery", 172, 282, 115);
-            btnBootRecovery.Click += new EventHandler(delegate { Reboot("recovery", "Telefon recovery'ye yeniden başlatılsın mı?"); });
+            btnBootRecovery.Click += new EventHandler(delegate { Reboot("recovery", L.T("Telefon recovery'ye yeniden başlatılsın mı?", "Reboot the phone into recovery?")); });
             btnBootLoader = SmallButton("Bootloader", 293, 282, 115);
-            btnBootLoader.Click += new EventHandler(delegate { Reboot("bootloader", "Telefon bootloader'a (fastboot) yeniden başlatılsın mı?"); });
-            btnRecScreen = SmallButton("Recovery ekranını gör", 16, 318, 190);
+            btnBootLoader.Click += new EventHandler(delegate { Reboot("bootloader", L.T("Telefon bootloader'a (fastboot) yeniden başlatılsın mı?", "Reboot the phone into bootloader (fastboot)?")); });
+            btnRecScreen = SmallButton(L.T("Recovery ekranını gör", "View recovery screen"), 16, 318, 190);
             btnRecScreen.Click += new EventHandler(OnRecoveryScreen);
-            btnReport = SmallButton("Ne oldu? (rapor)", 212, 318, 196);
+            btnReport = SmallButton(L.T("Ne oldu? (rapor)", "What happened? (report)"), 212, 318, 196);
             btnReport.Click += new EventHandler(OnReport);
 
             txtLog = new TextBox();
@@ -848,7 +858,7 @@ fi
             tmr.Tick += new EventHandler(delegate { RefreshState(); });
         }
 
-        public const string Version = "1.2.1";
+        public const string Version = "1.3.0";
 
         private Button SmallButton(string text, int x, int y, int w)
         {
@@ -880,7 +890,7 @@ fi
         private void Reboot(string target, string question)
         {
             DeviceInfo d = current;
-            if (d == null) { Log("Telefon görünmüyor; yeniden başlatılamaz."); return; }
+            if (d == null) { Log(L.T("Telefon görünmüyor; yeniden başlatılamaz.", "Phone not visible; cannot reboot.")); return; }
             if (MessageBox.Show(this, question, "Telefon Ekranı", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             string exe, args;
             if (d.Fastboot)
@@ -893,7 +903,7 @@ fi
                 exe = Tool.AdbPath;
                 args = "-s " + d.Serial + " reboot" + (target.Length > 0 ? " " + target : "");
             }
-            Log("Yeniden başlatılıyor" + (target.Length > 0 ? " (" + target + ")" : " (Android)") + "...");
+            Log(L.T("Yeniden başlatılıyor", "Rebooting") + (target.Length > 0 ? " (" + target + ")" : " (Android)") + "...");
             Thread t = new Thread(new ThreadStart(delegate
             {
                 string o = Tool.Run(exe, args, 20000).Trim();
@@ -905,7 +915,7 @@ fi
 
         private void OnRecoveryScreen(object sender, EventArgs e)
         {
-            if (current == null || current.State != "recovery") { Log("Telefon recovery'de değil."); return; }
+            if (current == null || current.State != "recovery") { Log(L.T("Telefon recovery'de değil.", "Phone is not in recovery.")); return; }
             if (viewer == null || viewer.IsDisposed)
             {
                 viewer = new RecoveryViewer(current.Serial);
@@ -918,11 +928,11 @@ fi
         {
             DeviceInfo d = current;
             btnReport.Enabled = false;
-            Log("Rapor hazırlanıyor...");
+            Log(L.T("Rapor hazırlanıyor...", "Preparing report..."));
             Thread t = new Thread(new ThreadStart(delegate
             {
                 string r;
-                try { r = Report.Build(d); } catch (Exception ex) { r = "Rapor hazırlanamadı: " + ex.Message; }
+                try { r = Report.Build(d); } catch (Exception ex) { r = L.T("Rapor hazırlanamadı: ", "Report failed: ") + ex.Message; }
                 try
                 {
                     this.BeginInvoke((MethodInvoker)delegate
@@ -940,7 +950,7 @@ fi
         private void ShowReport(string text)
         {
             Form f = new Form();
-            f.Text = "Ne oldu?";
+            f.Text = L.T("Ne oldu?", "What happened?");
             f.ClientSize = new Size(620, 520);
             f.StartPosition = FormStartPosition.CenterParent;
             f.BackColor = BG; f.ForeColor = TXT; f.Font = this.Font;
@@ -952,10 +962,10 @@ fi
             tb.Text = text;
             f.Controls.Add(tb);
             Button kop = new Button();
-            kop.Text = "Kopyala"; kop.Location = new Point(508, 478); kop.Size = new Size(100, 30);
+            kop.Text = L.T("Kopyala", "Copy"); kop.Location = new Point(508, 478); kop.Size = new Size(100, 30);
             kop.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             kop.FlatStyle = FlatStyle.Flat; kop.BackColor = ACCENT; kop.ForeColor = Color.White;
-            kop.Click += new EventHandler(delegate { try { Clipboard.SetText(text); kop.Text = "Kopyalandı"; } catch { } });
+            kop.Click += new EventHandler(delegate { try { Clipboard.SetText(text); kop.Text = L.T("Kopyalandı", "Copied"); } catch { } });
             f.Controls.Add(kop);
             f.Show(this);
         }
@@ -966,9 +976,9 @@ fi
             Log("Telefon Ekranı v" + Version);
             Log("adb    : " + Tool.AdbPath);
             Log("scrcpy : " + Tool.ScrcpyPath);
-            if (Tool.FastbootPath == null) Log("Not: tools\\fastboot.exe yok, bootloader modu algılanmaz.");
+            if (Tool.FastbootPath == null) Log(L.T("Not: tools\\fastboot.exe yok, bootloader modu algılanmaz.", "Note: tools\\fastboot.exe missing, bootloader mode will not be detected."));
             if (!Tool.AdbBundled)
-                Log("UYARI: tools\\adb.exe yok, PATH'teki adb kullanılıyor (sürüm çakışması olabilir).");
+                Log(L.T("UYARI: tools\\adb.exe yok, PATH'teki adb kullanılıyor (sürüm çakışması olabilir).", "WARNING: tools\\adb.exe missing, using adb from PATH (version clash possible)."));
 
             savedIp = Tool.LoadIp();
             Thread t = new Thread(new ThreadStart(delegate
@@ -985,8 +995,8 @@ fi
                 {
                     for (int i = 0; i < AdbGuard.Notes.Count; i++) Log(AdbGuard.Notes[i]);
                     if (savedIp.Length > 0)
-                        Log(connOk ? "Kablosuz bağlandı: " + savedIp + ":5555"
-                                   : "Kablosuz bağlanılamadı (" + savedIp + "): " + connOut);
+                        Log(connOk ? L.T("Kablosuz bağlandı: ", "Connected wirelessly: ") + savedIp + ":5555"
+                                   : L.T("Kablosuz bağlanılamadı (", "Wireless connection failed (") + savedIp + "): " + connOut);
                     RefreshState();
                     tmr.Start();
                 });
@@ -1029,7 +1039,7 @@ fi
                 string st = d == null ? "" : d.State;
                 if (st != lastState)
                 {
-                    if (st.Length > 0 && st != "offline") Log("Durum: " + Report.StateName(st) + "  (" + d.Serial + ")");
+                    if (st.Length > 0 && st != "offline") Log(L.T("Durum: ", "State: ") + Report.StateName(st) + "  (" + d.Serial + ")");
                     if (st == "recovery" || st == "bootloader" || st == "sideload")
                     {
                         // Ekrani olmayan telefon icin dikkat cek
@@ -1047,14 +1057,14 @@ fi
                 {
                     if (missingSince == DateTime.MinValue) missingSince = DateTime.Now;
                     if (MissingLong() && savedIp.Length > 0)
-                        SetStatus("●  Telefon bulunamadı", WARN,
-                            "Wi-Fi'de (" + savedIp + ") yanıt yok: kapalı, şarjı bitmiş ya da ağdan düşmüş olabilir.\r\n" +
-                            "USB kablosunu tak; takınca kendiliğinden devam eder. \"Ne oldu?\" ile bak.");
+                        SetStatus(L.T("●  Telefon bulunamadı", "●  Phone not found"), WARN,
+                            L.T("Wi-Fi'de (", "No answer on Wi-Fi (") + savedIp + L.T(") yanıt yok: kapalı, şarjı bitmiş ya da ağdan düşmüş olabilir.\r\n", "): it may be off, out of battery or off the network.\r\n") +
+                            L.T("USB kablosunu tak; takınca kendiliğinden devam eder. \"Ne oldu?\" ile bak.", "Plug in the USB cable; it continues on its own. Check \"What happened?\"."));
                     else
-                        SetStatus("●  Telefon bağlı değil", MUTED,
+                        SetStatus(L.T("●  Telefon bağlı değil", "●  Phone not connected"), MUTED,
                             savedIp.Length > 0
-                                ? "Kablosuz aranıyor: " + savedIp + ":5555  (ya da USB kablosunu tak)"
-                                : "USB kablosunu tak ya da \"Kablosuz bağlan\" ile IP gir.");
+                                ? L.T("Kablosuz aranıyor: ", "Searching wirelessly: ") + savedIp + L.T(":5555  (ya da USB kablosunu tak)", ":5555  (or plug in the USB cable)")
+                                : L.T("USB kablosunu tak ya da \"Kablosuz bağlan\" ile IP gir.", "Plug in the USB cable or enter an IP with \"Connect wirelessly\"."));
                     lastAuto = "";
                     unauthorizedLogged = false;
                     UpdateButton();
@@ -1065,17 +1075,17 @@ fi
 
                 if (d.State == "unauthorized")
                 {
-                    SetStatus("●  Anahtar uyuşmuyor", WARN,
-                        "Telefondaki izin listesinde bu bilgisayarın anahtarı yok.\r\n" +
-                        "İz: " + AdbGuard.Fingerprint + "   •   README > Anahtar onarımı");
+                    SetStatus(L.T("●  Anahtar uyuşmuyor", "●  Key mismatch"), WARN,
+                        L.T("Telefondaki izin listesinde bu bilgisayarın anahtarı yok.\r\n", "This PC's key is not in the phone's allowed list.\r\n") +
+                        L.T("İz: ", "Fingerprint: ") + AdbGuard.Fingerprint + L.T("   •   README > Anahtar onarımı", "   •   README > Key repair"));
                     if (!unauthorizedLogged)
                     {
                         unauthorizedLogged = true;
-                        Log("ANAHTAR UYUSMUYOR: cihaz adb baglantisini reddediyor.");
-                        Log("  Bu PC'nin anahtari: " + AdbGuard.Fingerprint +
+                        Log(L.T("ANAHTAR UYUSMUYOR: cihaz adb baglantisini reddediyor.", "KEY MISMATCH: the device rejects the adb connection."));
+                        Log(L.T("  Bu PC'nin anahtari: ", "  This PC's key: ") + AdbGuard.Fingerprint +
                             " (" + (AdbGuard.KeyDate == DateTime.MinValue ? "-" : AdbGuard.KeyDate.ToString("dd.MM.yyyy")) + ")");
-                        Log("  Telefondaki /data/misc/adb/adb_keys icinde bu anahtar yok.");
-                        Log("  Cozum: README > 'Anahtar onarimi' (recovery'den tek seferlik).");
+                        Log(L.T("  Telefondaki /data/misc/adb/adb_keys icinde bu anahtar yok.", "  This key is not in /data/misc/adb/adb_keys on the phone."));
+                        Log(L.T("  Cozum: README > 'Anahtar onarimi' (recovery'den tek seferlik).", "  Fix: README > 'Key repair' (one time, from recovery)."));
                     }
                     lastAuto = "";
                     UpdateButton();
@@ -1087,8 +1097,8 @@ fi
                 if (d.State == "device")
                 {
                     string name = string.IsNullOrEmpty(d.Model) ? d.Serial : d.Model;
-                    SetStatus("●  Bağlı — " + name, OK,
-                        d.Serial + "   •   " + (Tool.IsWireless(d.Serial) ? "kablosuz" : "USB") + "   •   hazır");
+                    SetStatus(L.T("●  Bağlı — ", "●  Connected — ") + name, OK,
+                        d.Serial + "   •   " + (Tool.IsWireless(d.Serial) ? L.T("kablosuz", "wireless") : "USB") + L.T("   •   hazır", "   •   ready"));
                     if (!Tool.IsWireless(d.Serial) && savedIp.Length > 0 && ipCheckedFor != d.Serial)
                     {
                         // Modem telefona yeni IP verdiyse kayitli kablosuz adresi tazele
@@ -1097,7 +1107,7 @@ fi
                         Match mi = Regex.Match(a, @"inet (\d+\.\d+\.\d+\.\d+)/");
                         if (mi.Success && mi.Groups[1].Value != savedIp)
                         {
-                            Log("Telefonun Wi-Fi IP'si değişmiş: " + savedIp + " -> " + mi.Groups[1].Value + " (kaydedildi).");
+                            Log(L.T("Telefonun Wi-Fi IP'si değişmiş: ", "Phone's Wi-Fi IP changed: ") + savedIp + " -> " + mi.Groups[1].Value + L.T(" (kaydedildi).", " (saved)."));
                             savedIp = mi.Groups[1].Value;
                             Tool.SaveIp(savedIp);
                         }
@@ -1111,21 +1121,21 @@ fi
                 else if (d.State == "recovery")
                 {
                     lastAuto = "";
-                    SetStatus("●  Telefon recovery'de", ERR,
-                        "Android kapalı, ekran aktarılamaz. Wipe / Format'a dokunma.\r\n" +
-                        "Çıkmak için: \"Android'i başlat\". Bakmak için: \"Recovery ekranını gör\".");
+                    SetStatus(L.T("●  Telefon recovery'de", "●  Phone is in recovery"), ERR,
+                        L.T("Android kapalı, ekran aktarılamaz. Wipe / Format'a dokunma.\r\n", "Android is off, the screen cannot be mirrored. Do not touch Wipe / Format.\r\n") +
+                        L.T("Çıkmak için: \"Android'i başlat\". Bakmak için: \"Recovery ekranını gör\".", "To leave: \"Start Android\". To look: \"View recovery screen\"."));
                 }
                 else if (d.State == "bootloader")
                 {
                     lastAuto = "";
-                    SetStatus("●  Telefon bootloader'da (fastboot)", ERR,
-                        "Android ve recovery kapalı. \"Android'i başlat\" ile normal aç.");
+                    SetStatus(L.T("●  Telefon bootloader'da (fastboot)", "●  Phone is in bootloader (fastboot)"), ERR,
+                        L.T("Android ve recovery kapalı. \"Android'i başlat\" ile normal aç.", "Android and recovery are off. Use \"Start Android\" to boot normally."));
                 }
                 else if (d.State == "sideload")
                 {
                     lastAuto = "";
-                    SetStatus("●  Telefon sideload modunda", ERR,
-                        "Recovery güncelleme bekliyor. \"Android'i başlat\" ile normal aç.");
+                    SetStatus(L.T("●  Telefon sideload modunda", "●  Phone is in sideload mode"), ERR,
+                        L.T("Recovery güncelleme bekliyor. \"Android'i başlat\" ile normal aç.", "Recovery is waiting for an update. Use \"Start Android\" to boot normally."));
                 }
                 else if (d.State == "offline")
                 {
@@ -1133,18 +1143,18 @@ fi
                     if ((DateTime.Now - offlineSince).TotalSeconds >= 90)
                     {
                         SetCardAlert(true);
-                        SetStatus("●  Telefon yanıt vermiyor", ERR,
-                            "USB'de görünüyor ama adb cevap vermiyor. Kabloyu çıkarıp tak;\r\n" +
-                            "düzelmezse güç tuşuna 15 sn basılı tut (zorla yeniden başlatır).");
+                        SetStatus(L.T("●  Telefon yanıt vermiyor", "●  Phone not responding"), ERR,
+                            L.T("USB'de görünüyor ama adb cevap vermiyor. Kabloyu çıkarıp tak;\r\n", "Visible on USB but adb does not answer. Unplug and replug the cable;\r\n") +
+                            L.T("düzelmezse güç tuşuna 15 sn basılı tut (zorla yeniden başlatır).", "if that fails, hold power for 15 s (forces a reboot)."));
                         if (!offlineLogged)
                         {
                             offlineLogged = true;
-                            Log("Telefon 90 sn'dir 'offline'. Kabloyu cikar-tak; olmazsa guc tusuna 15 sn bas.");
+                            Log(L.T("Telefon 90 sn'dir 'offline'. Kabloyu cikar-tak; olmazsa guc tusuna 15 sn bas.", "Phone has been 'offline' for 90 s. Replug the cable; if that fails, hold power for 15 s."));
                             System.Media.SystemSounds.Exclamation.Play();
                         }
                     }
                     else
-                        SetStatus("●  Bağlantı kuruluyor...", WARN, d.Serial + "   •   " + d.State);
+                        SetStatus(L.T("●  Bağlantı kuruluyor...", "●  Connecting..."), WARN, d.Serial + "   •   " + d.State);
                 }
                 else
                 {
@@ -1183,7 +1193,7 @@ fi
                     {
                         this.BeginInvoke((MethodInvoker)delegate
                         {
-                            Log("Kablosuz bağlandı: " + ip + ":5555");
+                            Log(L.T("Kablosuz bağlandı: ", "Connected wirelessly: ") + ip + ":5555");
                             RefreshState();
                         });
                     }
@@ -1203,7 +1213,7 @@ fi
         private void UpdateButton()
         {
             bool running = IsScrcpyRunning();
-            btnOpen.Text = running ? "■   Durdur" : "▶   Ekranı Aç";
+            btnOpen.Text = running ? L.T("■   Durdur", "■   Stop") : L.T("▶   Ekranı Aç", "▶   Open Screen");
             btnOpen.BackColor = running ? ERR : ACCENT;
         }
 
@@ -1212,7 +1222,7 @@ fi
             if (IsScrcpyRunning())
             {
                 try { scrcpyProc.Kill(); } catch { }
-                Log("Durduruldu.");
+                Log(L.T("Durduruldu.", "Stopped."));
                 UpdateButton();
                 return;
             }
@@ -1231,7 +1241,7 @@ fi
             DeviceInfo d = Tool.Pick(Tool.Devices());
             if (d == null || d.State != "device")
             {
-                Log("Cihaz hazır değil, ekran açılamadı.");
+                Log(L.T("Cihaz hazır değil, ekran açılamadı.", "Device not ready, screen not opened."));
                 return;
             }
 
@@ -1273,11 +1283,11 @@ fi
 
                 scrcpyStart = DateTime.Now;
                 triedNoAudio = noAudio;
-                Log(auto ? "Otomatik açılıyor..." : "Ekran açılıyor...");
+                Log(auto ? L.T("Otomatik açılıyor...", "Opening automatically...") : L.T("Ekran açılıyor...", "Opening screen..."));
             }
             catch (Exception ex)
             {
-                Log("scrcpy başlatılamadı: " + ex.Message);
+                Log(L.T("scrcpy başlatılamadı: ", "scrcpy failed to start: ") + ex.Message);
             }
             UpdateButton();
         }
@@ -1303,12 +1313,12 @@ fi
                 UpdateButton();
                 if (quick && code != 0 && !triedNoAudio)
                 {
-                    Log("Ses kanalı açılamadı, sessiz modda tekrar deneniyor...");
+                    Log(L.T("Ses kanalı açılamadı, sessiz modda tekrar deneniyor...", "Audio failed, retrying without audio..."));
                     StartMirror(true, false);
                 }
                 else
                 {
-                    Log("scrcpy kapandı (kod " + code + ").");
+                    Log(L.T("scrcpy kapandı (kod ", "scrcpy closed (code ") + code + ").");
                 }
             });
         }
@@ -1323,36 +1333,36 @@ fi
             {
                 string ip = AskIp(savedIp);
                 if (ip == null) return;
-                Log("Kablosuz bağlanılıyor: " + ip + ":5555 ...");
+                Log(L.T("Kablosuz bağlanılıyor: ", "Connecting wirelessly: ") + ip + ":5555 ...");
                 if (Tool.Connect(ip, out o))
                 {
                     savedIp = ip;
                     Tool.SaveIp(ip);
-                    Log("Bağlandı. Bu adres hatırlanacak.");
+                    Log(L.T("Bağlandı. Bu adres hatırlanacak.", "Connected. This address will be remembered."));
                     RefreshState();
                 }
                 else
                 {
-                    Log("Bağlanılamadı: " + o);
-                    Log("Telefon 5555'te dinlemiyor olabilir. Bir kez USB ile bağlayıp tekrar dene.");
+                    Log(L.T("Bağlanılamadı: ", "Could not connect: ") + o);
+                    Log(L.T("Telefon 5555'te dinlemiyor olabilir. Bir kez USB ile bağlayıp tekrar dene.", "The phone may not be listening on 5555. Connect once over USB and try again."));
                 }
                 return;
             }
 
             // USB ile bagli: IP'yi bul; telefon zaten 5555'te dinlemiyorsa tcpip ac
-            Log("Kablosuz mod hazırlanıyor...");
+            Log(L.T("Kablosuz mod hazırlanıyor...", "Preparing wireless mode..."));
             string route = Tool.Run(Tool.AdbPath, "-s " + d.Serial + " shell ip route", 8000);
             Match m = Regex.Match(route, @"src (\d+\.\d+\.\d+\.\d+)");
             if (!m.Success)
             {
-                Log("IP bulunamadı. Telefonun Wi-Fi'ye bağlı olduğundan emin ol.");
+                Log(L.T("IP bulunamadı. Telefonun Wi-Fi'ye bağlı olduğundan emin ol.", "No IP found. Make sure the phone is on Wi-Fi."));
                 return;
             }
             string usbIp = m.Groups[1].Value;
             string port = Tool.Run(Tool.AdbPath, "-s " + d.Serial + " shell getprop service.adb.tcp.port", 6000).Trim();
             if (port == "5555")
             {
-                Log("Telefon zaten kablosuz dinliyor (5555).");
+                Log(L.T("Telefon zaten kablosuz dinliyor (5555).", "Phone is already listening wirelessly (5555)."));
             }
             else
             {
@@ -1363,11 +1373,11 @@ fi
             {
                 savedIp = usbIp;
                 Tool.SaveIp(usbIp);
-                Log("Kablosuz bağlandı: " + usbIp + ":5555. Artık kabloyu çıkarabilirsin.");
+                Log(L.T("Kablosuz bağlandı: ", "Connected wirelessly: ") + usbIp + L.T(":5555. Artık kabloyu çıkarabilirsin.", ":5555. You can unplug the cable now."));
             }
             else
             {
-                Log("Bağlanılamadı: " + o);
+                Log(L.T("Bağlanılamadı: ", "Could not connect: ") + o);
             }
         }
 
@@ -1376,7 +1386,7 @@ fi
         {
             using (Form f = new Form())
             {
-                f.Text = "Kablosuz bağlan";
+                f.Text = L.T("Kablosuz bağlan", "Connect wirelessly");
                 f.ClientSize = new Size(320, 120);
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.StartPosition = FormStartPosition.CenterParent;
@@ -1384,7 +1394,7 @@ fi
                 f.BackColor = BG; f.ForeColor = TXT; f.Font = this.Font;
 
                 Label l = new Label();
-                l.Text = "Telefonun IP adresi (port 5555):";
+                l.Text = L.T("Telefonun IP adresi (port 5555):", "Phone IP address (port 5555):");
                 l.Location = new Point(12, 12); l.Size = new Size(296, 20);
                 f.Controls.Add(l);
 
@@ -1395,7 +1405,7 @@ fi
                 f.Controls.Add(tb);
 
                 Button ok = new Button();
-                ok.Text = "Bağlan";
+                ok.Text = L.T("Bağlan", "Connect");
                 ok.DialogResult = DialogResult.OK;
                 ok.Location = new Point(208, 76); ok.Size = new Size(100, 30);
                 ok.FlatStyle = FlatStyle.Flat; ok.BackColor = ACCENT; ok.ForeColor = Color.White;
@@ -1409,7 +1419,7 @@ fi
                     int c = ip.IndexOf(':');
                     if (c > 0) ip = ip.Substring(0, c);
                     if (Tool.IsIp(ip)) return ip;
-                    MessageBox.Show(this, "Geçerli bir IP yaz (ör. 192.168.1.11).", "Kablosuz bağlan");
+                    MessageBox.Show(this, L.T("Geçerli bir IP yaz (ör. 192.168.1.11).", "Enter a valid IP (e.g. 192.168.1.11)."), L.T("Kablosuz bağlan", "Connect wirelessly"));
                 }
             }
         }
@@ -1418,20 +1428,20 @@ fi
         {
             Log("--- TANILAMA ---");
             Log("adb yolu      : " + Tool.AdbPath);
-            Log("adb sürümü    : " + AdbGuard.ClientVersion);
-            Log("paket içi adb : " + (Tool.AdbBundled ? "evet" : "HAYIR"));
-            Log("scrcpy yolu   : " + Tool.ScrcpyPath);
-            Log("PC anahtarı   : " + AdbGuard.Fingerprint +
+            Log(L.T("adb sürümü    : ", "adb version  : ") + AdbGuard.ClientVersion);
+            Log(L.T("paket içi adb : ", "bundled adb  : ") + (Tool.AdbBundled ? L.T("evet", "yes") : L.T("HAYIR", "NO")));
+            Log(L.T("scrcpy yolu   : ", "scrcpy path  : ") + Tool.ScrcpyPath);
+            Log(L.T("PC anahtarı   : ", "PC key       : ") + AdbGuard.Fingerprint +
                 "  (" + (AdbGuard.KeyDate == DateTime.MinValue ? "-" : AdbGuard.KeyDate.ToString("dd.MM.yyyy HH:mm")) + ")");
             if (AdbGuard.OtherAdb.Count == 0)
-                Log("başka adb     : yok");
+                Log(L.T("başka adb     : yok", "other adb    : none"));
             else
-                Log("başka adb     : " + string.Join(" ; ", AdbGuard.OtherAdb.ToArray()));
-            Log("sürüm çakışması: " + (AdbGuard.VersionClashFixed ? "bulundu ve düzeltildi" : "yok"));
+                Log(L.T("başka adb     : ", "other adb    : ") + string.Join(" ; ", AdbGuard.OtherAdb.ToArray()));
+            Log(L.T("sürüm çakışması: ", "version clash: ") + (AdbGuard.VersionClashFixed ? L.T("bulundu ve düzeltildi", "found and fixed") : L.T("yok", "none")));
 
             List<DeviceInfo> ds = Tool.Devices();
             for (int i = 0; i < ds.Count; i++)
-                Log("cihaz         : " + ds[i].Serial + "  " + ds[i].State + "  " + ds[i].Model);
+                Log(L.T("cihaz         : ", "device       : ") + ds[i].Serial + "  " + ds[i].State + "  " + ds[i].Model);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1450,7 +1460,7 @@ fi
                     if (p.Id == me.Id) continue;
                     string path = "";
                     try { path = p.MainModule.FileName; } catch { }
-                    return path.Length > 0 ? path : ("süreç " + p.Id);
+                    return path.Length > 0 ? path : (L.T("süreç ", "process ") + p.Id);
                 }
             }
             catch { }
@@ -1466,9 +1476,9 @@ fi
             if (other != null)
             {
                 if (args.Length == 0)
-                    MessageBox.Show("Telefon Ekranı zaten açık:\r\n" + other + "\r\n\r\n" +
-                        "İki kopya aynı anda çalışırsa adb bağlantısı bozulur (telefon \"offline\" görünür).\r\n" +
-                        "Açık olanı kullan ya da önce onu kapat.",
+                    MessageBox.Show(L.T("Telefon Ekranı zaten açık:\r\n", "Telefon Ekrani is already running:\r\n") + other + "\r\n\r\n" +
+                        L.T("İki kopya aynı anda çalışırsa adb bağlantısı bozulur (telefon \"offline\" görünür).\r\n", "Two copies at once break the adb connection (the phone shows \"offline\").\r\n") +
+                        L.T("Açık olanı kullan ya da önce onu kapat.", "Use the open one or close it first."),
                         "Telefon Ekranı", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -1592,7 +1602,7 @@ fi
         {
             this.serial = serial;
             RecoveryScreen.Reset();
-            this.Text = "Recovery ekranı";
+            this.Text = L.T("Recovery ekranı", "Recovery screen");
             this.ClientSize = new Size(380, 860);
             this.BackColor = Color.FromArgb(23, 24, 28);
             this.ForeColor = Color.FromArgb(240, 242, 245);
@@ -1604,7 +1614,7 @@ fi
             lbl.Height = 40;
             lbl.Padding = new Padding(8, 4, 8, 4);
             lbl.ForeColor = Color.FromArgb(150, 157, 168);
-            lbl.Text = "Görüntü alınıyor... (yalnız izleme; dokunma çalışmaz)";
+            lbl.Text = L.T("Görüntü alınıyor... (yalnız izleme; dokunma çalışmaz)", "Capturing... (view only; touch does not work)");
             this.Controls.Add(lbl);
 
             pic = new PictureBox();
@@ -1643,7 +1653,7 @@ fi
                         this.BeginInvoke((MethodInvoker)delegate
                         {
                             tmr.Stop();
-                            lbl.Text = "Telefon artık recovery'de değil" + (st == "device" ? " (Android açıldı)." : ".") + " Bu pencereyi kapatabilirsin.";
+                            lbl.Text = L.T("Telefon artık recovery'de değil", "Phone has left recovery") + (st == "device" ? L.T(" (Android açıldı).", " (Android started).") : ".") + L.T(" Bu pencereyi kapatabilirsin.", " You can close this window.");
                         });
                     }
                     catch { }
@@ -1660,9 +1670,9 @@ fi
                             Image old = pic.Image;
                             pic.Image = b;
                             if (old != null) old.Dispose();
-                            lbl.Text = "Son görüntü: " + DateTime.Now.ToString("HH:mm:ss") + "  (3 sn'de bir yenilenir; yalnız izleme)";
+                            lbl.Text = L.T("Son görüntü: ", "Last image: ") + DateTime.Now.ToString("HH:mm:ss") + L.T("  (3 sn'de bir yenilenir; yalnız izleme)", "  (refreshes every 3 s; view only)");
                         }
-                        else lbl.Text = "Görüntü alınamadı: " + err;
+                        else lbl.Text = L.T("Görüntü alınamadı: ", "Capture failed: ") + err;
                     });
                 }
                 catch { if (b != null) b.Dispose(); }

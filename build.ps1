@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.2.1",
+    [string]$Version = "1.3.0",
     [string]$ScrcpyDir = "E:\deepseek\denememe\tools\scrcpy-win64-v5.0.1",
     [string]$FastbootExe = "C:\adb\platform-tools\fastboot.exe"
 )
